@@ -3,7 +3,7 @@
 
 import type {
   OverviewKPIs, RevenuePoint, UserGrowthPoint, ProductComparison,
-  ActivityItem, Payment, Invitation, Restaurant, Order, AIScan,
+  ActivityItem, Payment, Invitation, Restaurant, RestaurantSubscription, Order, AIScan,
   AIUsageSummary, AuditLogEntry, TeamMember, HealthIndicator,
   UserSearchResult, Paginated, Product, WebsiteContent, Role, AiApiKey,
   ServerMetrics, CrashlyticsError,
@@ -274,7 +274,7 @@ export const api = {
   },
 
   digitalMenu: {
-    restaurants: (f?: { status?: string; page?: number; per_page?: number }): Promise<Paginated<Restaurant>> =>
+    restaurants: (f?: { status?: string; subscription_filter?: string; page?: number; per_page?: number }): Promise<Paginated<Restaurant>> =>
       MOCK ? delay(mock.restaurants(f)) : http(`/admin/digital-menu/restaurants${qs(f as Record<string, unknown>)}`),
     restaurant: (id: string): Promise<Restaurant | undefined> =>
       MOCK ? delay(mock.restaurantDetail(id)) : http<{ data: Restaurant }>(`/admin/digital-menu/restaurants/${id}`).then(r => (r && typeof r === 'object' && 'data' in r && r.data ? (r as any).data : (r as unknown as Restaurant))),
@@ -290,8 +290,25 @@ export const api = {
       httpPost(`/admin/digital-menu/restaurants/${id}/assign`, { assigned_admin_id }),
     togglePublish: (id: string): Promise<{ status: string; message: string; data: { id: string; menu_published: boolean } }> =>
       httpPost(`/admin/digital-menu/restaurants/${id}/toggle-publish`),
-    activateSubscription: (id: string, plan: string = 'monthly'): Promise<{ status: string; message: string; data: any }> =>
-      httpPost(`/admin/digital-menu/restaurants/${id}/activate-subscription`, { plan }),
+    activateSubscription: (
+      id: string,
+      planOrOptions:
+        | string
+        | {
+            plan?: string;
+            duration_days?: number;
+            mode?: 'extend' | 'reset';
+            record_payment?: boolean;
+            amount?: number;
+            note?: string;
+          } = 'monthly'
+    ): Promise<{ status: string; message: string; data: { restaurant?: Restaurant; subscription?: RestaurantSubscription } }> =>
+      httpPost(`/admin/digital-menu/restaurants/${id}/renew-subscription`, typeof planOrOptions === 'string' ? { plan: planOrOptions } : planOrOptions),
+    extendGrace: (
+      id: string,
+      data?: { grace_days?: number; note?: string }
+    ): Promise<{ status: string; message: string; data: { restaurant?: Restaurant; subscription?: RestaurantSubscription } }> =>
+      httpPost(`/admin/digital-menu/restaurants/${id}/extend-grace`, data ?? {}),
     orders: (f?: { status?: string; page?: number; per_page?: number }): Promise<Paginated<Order>> =>
       MOCK ? delay(mock.orders(f)) : http(`/admin/digital-menu/orders${qs(f as Record<string, unknown>)}`),
   },

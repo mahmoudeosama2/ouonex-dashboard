@@ -103,6 +103,20 @@ export interface Invitation {
   reminder_days?: number;
 }
 
+export interface RestaurantSubscription {
+  id?: number | string;
+  status: 'active' | 'trialing' | 'past_due' | 'expired' | 'cancelled' | string;
+  lifecycle_state: 'active' | 'expiring_soon' | 'grace_period' | 'expired' | 'cancelled' | string;
+  plan_id?: number | string | null;
+  plan_slug?: string | null;
+  plan_name?: string | null;
+  starts_at?: string | null;
+  expires_at?: string | null;
+  grace_ends_at?: string | null;
+  days_remaining?: number;
+  grace_days_remaining?: number;
+}
+
 export interface Restaurant {
   id: string;
   store_name: string;
@@ -114,6 +128,9 @@ export interface Restaurant {
   owner_id: string;
   owner_email?: string;
   owner_phone?: string;
+  phone?: string;
+  whatsapp_number?: string;
+  subscription?: RestaurantSubscription | null;
   created_at: string;
   categories_count: number;
   products_count: number;

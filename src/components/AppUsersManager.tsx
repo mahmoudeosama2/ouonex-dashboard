@@ -29,6 +29,7 @@ export function AppUsersManager({ product, productNameAr, productNameEn, icon }:
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   // Modals state
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -56,12 +57,14 @@ export function AppUsersManager({ product, productNameAr, productNameEn, icon }:
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const res = await api.users.search(query, page, product, statusFilter === 'all' ? undefined : statusFilter);
       setUsers(res.data);
       setTotal(res.meta.total);
     } catch (err) {
       console.error('Failed to load app users:', err);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -364,6 +367,27 @@ export function AppUsersManager({ product, productNameAr, productNameEn, icon }:
           </button>
         </div>
       </div>
+
+      {/* Error banner if API unavailable */}
+      {loadError && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>
+              {locale === 'ar'
+                ? `تعذر تحميل مستخدمي ${productNameAr} حالياً.`
+                : `Failed to load ${productNameEn} users.`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={loadUsers}
+            className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1 font-bold text-rose-100 hover:bg-rose-500/30 transition"
+          >
+            {locale === 'ar' ? 'إعادة المحاولة' : 'Retry'}
+          </button>
+        </div>
+      )}
 
       {/* Users DataTable */}
       <DataTable

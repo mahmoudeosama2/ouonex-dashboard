@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { UtensilsCrossed, Sparkles, ShoppingBag, AlertCircle, Store, CheckCircle2, ExternalLink, Globe2, Edit3, Save, X, QrCode, Trash2, FileSpreadsheet, LogIn, Copy, Check, Users, Mail, Phone, Zap, Loader2, ShieldCheck, UserCheck, Settings } from 'lucide-react';
+import { UtensilsCrossed, Sparkles, ShoppingBag, AlertCircle, Store, CheckCircle2, ExternalLink, Globe2, Edit3, Save, X, QrCode, Trash2, FileSpreadsheet, LogIn, Copy, Check, Users, Mail, Phone, Zap, Loader2, ShieldCheck, UserCheck, Settings, CalendarClock, MessageCircle } from 'lucide-react';
 import { exportToCsv } from '@/lib/exportCsv';
 import { api } from '@/lib/api';
 import type { Restaurant, Order, AIUsageSummary, RestaurantStatus, TeamMember } from '@/lib/types';
@@ -83,6 +83,7 @@ function RestaurantsTab() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [subscriptionFilter, setSubscriptionFilter] = useState('all');
   const [selected, setSelected] = useState<Restaurant | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [kpis, setKpis] = useState({ total: 0, active: 0, aiScans: 0, aiCost: 0 });
@@ -140,7 +141,12 @@ function RestaurantsTab() {
     setLoading(true);
     setError(false);
     try {
-      const res = await api.digitalMenu.restaurants({ status: statusFilter === 'all' ? undefined : statusFilter, page, per_page: 10 });
+      const res = await api.digitalMenu.restaurants({
+        status: statusFilter === 'all' ? undefined : statusFilter,
+        subscription_filter: subscriptionFilter === 'all' ? undefined : subscriptionFilter,
+        page,
+        per_page: 10,
+      });
 
       setRows(res.data);
       setTotal(res.meta.total);
@@ -157,7 +163,7 @@ function RestaurantsTab() {
     } finally {
       setLoading(false);
     }
-  }, [page, statusFilter]);
+  }, [page, statusFilter, subscriptionFilter]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -268,9 +274,21 @@ function RestaurantsTab() {
         { label: t('common.all'), value: 'all' },
         { label: locale === 'ar' ? 'نشط' : 'Active', value: 'active' },
         { label: locale === 'ar' ? 'تجريبي' : 'Trial', value: 'trial' },
+        { label: locale === 'ar' ? 'بانتظار الدفع' : 'Pending Payment', value: 'pending_payment' },
         { label: locale === 'ar' ? 'موقوف' : 'Suspended', value: 'suspended' },
       ],
       onChange: v => { setStatusFilter(v); setPage(1); },
+    },
+    {
+      type: 'select', label: locale === 'ar' ? 'حالة الاشتراك' : 'Subscription', value: subscriptionFilter,
+      options: [
+        { label: locale === 'ar' ? 'كل الاشتراكات' : 'All Subscriptions', value: 'all' },
+        { label: locale === 'ar' ? '⏳ قارب على الانتهاء (<=3 أيام)' : 'Expiring Soon (<=3d)', value: 'expiring_soon' },
+        { label: locale === 'ar' ? '🛡️ في مهلة الأسبوع (7 أيام)' : 'In Grace Period (7d)', value: 'grace_period' },
+        { label: locale === 'ar' ? '🔒 منتهي' : 'Expired', value: 'expired' },
+        { label: locale === 'ar' ? '✅ ساري' : 'Active Sub', value: 'active' },
+      ],
+      onChange: v => { setSubscriptionFilter(v); setPage(1); },
     },
   ];
 
@@ -293,6 +311,46 @@ function RestaurantsTab() {
     ) },
     { key: 'status', header: t('menu.th_status'), sortValue: r => r.status, align: 'center', render: r => <StatusBadge status={r.status} /> },
     { key: 'plan', header: t('menu.th_plan'), sortValue: r => r.plan, align: 'center', render: r => <PlanBadge plan={r.plan} /> },
+    {
+      key: 'subscription_lifecycle',
+      header: locale === 'ar' ? 'الاشتراك / المهلة' : 'Subscription Window',
+      sortValue: r => r.subscription?.expires_at || '',
+      align: 'center',
+      render: r => {
+        const sub = r.subscription;
+        if (!sub) {
+          return <span className="text-2xs text-ink-500">—</span>;
+        }
+        const st = sub.lifecycle_state;
+        const badgeStyle =
+          st === 'grace_period'
+            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+            : st === 'expiring_soon'
+              ? 'bg-orange-500/15 text-orange-300 border-orange-500/30'
+              : st === 'expired'
+                ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+        const label =
+          st === 'grace_period'
+            ? (locale === 'ar' ? `مهلة ${sub.grace_days_remaining ?? 0} ي` : `Grace ${sub.grace_days_remaining ?? 0}d`)
+            : st === 'expiring_soon'
+              ? (locale === 'ar' ? `باقي ${sub.days_remaining ?? 0} ي` : `${sub.days_remaining ?? 0}d left`)
+              : st === 'expired'
+                ? (locale === 'ar' ? 'منتهي' : 'Expired')
+                : (sub.days_remaining && sub.days_remaining > 0
+                    ? (locale === 'ar' ? `ساري (${sub.days_remaining} ي)` : `Active (${sub.days_remaining}d)`)
+                    : (locale === 'ar' ? 'ساري' : 'Active'));
+        const shortDate = (st === 'grace_period' ? sub.grace_ends_at : sub.expires_at)?.slice(0, 10);
+        return (
+          <div className="flex flex-col items-center gap-0.5">
+            <span className={`px-2 py-0.5 rounded-md text-2xs font-bold border ${badgeStyle}`}>
+              {label}
+            </span>
+            {shortDate && <span className="text-[10px] text-ink-400 tabular-nums">{shortDate}</span>}
+          </div>
+        );
+      },
+    },
     { key: 'menu', header: locale === 'ar' ? 'نشر المنيو' : 'Menu Published', align: 'center', render: r => (
       <button
         type="button"
@@ -587,30 +645,89 @@ function RestaurantDetail({
   };
 
   const [activatingSub, setActivatingSub] = useState(false);
+  const [renewOpen, setRenewOpen] = useState(false);
+  const [renewPlan, setRenewPlan] = useState<'monthly' | 'yearly' | 'grace' | 'custom'>('monthly');
+  const [customDays, setCustomDays] = useState<number>(30);
+  const [renewMode, setRenewMode] = useState<'extend' | 'reset'>('extend');
+  const [recordPayment, setRecordPayment] = useState<boolean>(true);
+  const [renewAmount, setRenewAmount] = useState<string>('');
+  const [renewNote, setRenewNote] = useState<string>('');
 
-  const handleActivateSubscription = async () => {
+  const handleManageSubscription = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!r.id) return;
-    const confirmMsg = locale === 'ar'
-      ? `هل أنت متأكد من تفعيل اشتراك ودفع مطعم "${r.store_name}" يدوياً؟ سيتم تفعيل الحساب فوراً ونشر المنيو وإرسال إشعار للمالك.`
-      : `Are you sure you want to manually activate subscription and payment for "${r.store_name}"?`;
-    if (!window.confirm(confirmMsg)) return;
 
     setActivatingSub(true);
     try {
-      await api.digitalMenu.activateSubscription(r.id);
-      onUpdated({
-        status: 'active',
-        menu_published: true,
-        plan: 'monthly',
-      });
-      setSuccessMsg(locale === 'ar' ? 'تم تفعيل الاشتراك والدفع بنجاح وتحديث حالة المطعم إلى نشط!' : 'Subscription activated successfully!');
-      toast.success(locale === 'ar' ? 'تم تفعيل الاشتراك والدفع بنجاح' : 'Subscription activated successfully');
-    } catch (err) {
-      toast.error(locale === 'ar' ? 'فشل تفعيل الاشتراك.' : 'Failed to activate subscription.');
+      let resp: any;
+      if (renewPlan === 'grace') {
+        const graceDays = Math.max(1, Number(customDays) || 7);
+        resp = await api.digitalMenu.extendGrace(r.id, {
+          grace_days: graceDays,
+          note: renewNote.trim() || undefined,
+        });
+      } else {
+        const days =
+          renewPlan === 'monthly'
+            ? 30
+            : renewPlan === 'yearly'
+              ? 365
+              : Math.max(1, Number(customDays) || 30);
+        const parsedAmount = renewAmount.trim() !== '' ? Number(renewAmount) : undefined;
+        resp = await api.digitalMenu.activateSubscription(r.id, {
+          plan: renewPlan,
+          duration_days: days,
+          mode: renewMode,
+          record_payment: recordPayment,
+          amount: parsedAmount !== undefined && !Number.isNaN(parsedAmount) ? parsedAmount : undefined,
+          note: renewNote.trim() || undefined,
+        });
+      }
+
+      const updatedSub = resp?.data?.subscription;
+      const updatedRest = resp?.data?.restaurant;
+      onUpdated(
+        updatedRest
+          ? {
+              ...updatedRest,
+              subscription: updatedSub ?? updatedRest.subscription,
+            }
+          : {
+              status: 'active',
+              menu_published: true,
+              subscription: updatedSub ?? r.subscription,
+            }
+      );
+      setRenewOpen(false);
+      setRenewNote('');
+      setRenewAmount('');
+      const okMsg =
+        renewPlan === 'grace'
+          ? (locale === 'ar' ? 'تم منح/تمديد فترة السماح بنجاح وإبقاء المنيو متاحاً!' : 'Grace period extended successfully!')
+          : (locale === 'ar' ? 'تم تفعيل/تجديد الاشتراك بنجاح!' : 'Subscription renewed successfully!');
+      setSuccessMsg(okMsg);
+      toast.success(okMsg);
+    } catch {
+      toast.error(locale === 'ar' ? 'فشل تحديث الاشتراك.' : 'Failed to update subscription.');
     } finally {
       setActivatingSub(false);
     }
   };
+
+  const contactPhoneRaw = (r.whatsapp_number || r.phone || r.owner_phone || '').trim();
+  const normalizedWa = (() => {
+    let digits = contactPhoneRaw.replace(/[^\d]/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.length === 11 && digits.startsWith('01')) digits = `2${digits}`;
+    return digits;
+  })();
+  const sub = r.subscription;
+  const subState = sub?.lifecycle_state || (r.status === 'pending_payment' ? 'expired' : 'active');
+  const waMessage = encodeURIComponent(
+    subState === 'grace_period'
+      ? `أهلاً بكم إدارة (${r.store_name}) 🌿\nنود تذكيركم بأن اشتراك المنيو الرقمي دخل في أسبوع السماح وينتهي بتاريخ (${sub?.grace_ends_at?.slice(0, 10) || ''}). تواصلوا معنا للتجديد قبل توقف المنيو.`
+      : `أهلاً بكم إدارة (${r.store_name}) 🌿\nنود تذكيركم باشتراك المنيو الرقمي (ينتهي ${sub?.expires_at?.slice(0, 10) || ''}). يسعدنا مساعدتكم في التجديد.`
+  );
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -656,41 +773,179 @@ function RestaurantDetail({
         </div>
       </div>
 
-      {/* Quick Subscription & Payment Activation Banner */}
-      <div className={`p-4 rounded-2xl border flex items-center justify-between gap-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all duration-300 ${
-        r.status === 'active'
-          ? 'bg-gradient-to-r from-emerald-950/40 to-ink-900 border-emerald-500/30 text-emerald-300'
-          : 'bg-gradient-to-r from-amber-950/40 to-ink-900 border-amber-500/30 text-amber-300'
+      {/* Always-Visible Subscription & Grace Period Management Card */}
+      <div className={`p-4 rounded-2xl border space-y-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all duration-300 ${
+        subState === 'grace_period' || subState === 'expiring_soon'
+          ? 'bg-gradient-to-r from-amber-950/50 to-ink-900 border-amber-500/40 text-amber-200'
+          : subState === 'expired' || r.status !== 'active'
+            ? 'bg-gradient-to-r from-rose-950/40 to-ink-900 border-rose-500/35 text-rose-200'
+            : 'bg-gradient-to-r from-emerald-950/40 to-ink-900 border-emerald-500/30 text-emerald-200'
       }`}>
-        <div className="flex items-center gap-3">
-          <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-            r.status === 'active' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400 animate-pulse'
-          }`}>
-            <Zap className="w-4 h-4" />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+              subState === 'grace_period' || subState === 'expiring_soon'
+                ? 'bg-amber-500/20 text-amber-400'
+                : subState === 'expired' || r.status !== 'active'
+                  ? 'bg-rose-500/20 text-rose-400'
+                  : 'bg-emerald-500/20 text-emerald-400'
+            }`}>
+              <CalendarClock className="w-4 h-4" />
+            </div>
+            <div className="text-xs min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-ink-100">
+                  {subState === 'grace_period'
+                    ? (locale === 'ar' ? `🛡️ في مهلة الأسبوع (باقي ${sub?.grace_days_remaining ?? 0} يوم)` : `Grace Period (${sub?.grace_days_remaining ?? 0}d left)`)
+                    : subState === 'expiring_soon'
+                      ? (locale === 'ar' ? `⏳ الاشتراك ينتهي قريباً (باقي ${sub?.days_remaining ?? 0} يوم)` : `Expiring Soon (${sub?.days_remaining ?? 0}d left)`)
+                      : subState === 'expired' || r.status !== 'active'
+                        ? (locale === 'ar' ? '🔒 الاشتراك منتهي / بانتظار الدفع' : 'Subscription Expired / Pending Payment')
+                        : (locale === 'ar' ? `✅ الاشتراك ساري${sub?.days_remaining ? ` (باقي ${sub.days_remaining} يوم)` : ''}` : `Active Subscription${sub?.days_remaining ? ` (${sub.days_remaining}d left)` : ''}`)}
+                </span>
+              </div>
+              <p className="text-2xs text-ink-300 mt-0.5">
+                {sub?.expires_at ? `${locale === 'ar' ? 'ينتهي:' : 'Expires:'} ${sub.expires_at.slice(0, 10)}` : (locale === 'ar' ? 'بدون تاريخ انتهاء مسجل' : 'No expiry date set')}
+                {sub?.grace_ends_at ? ` • ${locale === 'ar' ? 'نهاية المهلة:' : 'Grace ends:'} ${sub.grace_ends_at.slice(0, 10)}` : ''}
+              </p>
+            </div>
           </div>
-          <div className="text-xs">
-            <span className="font-bold text-ink-100 block">
-              {r.status === 'active'
-                ? (locale === 'ar' ? 'الاشتراك والدفع مفعّل ونشط' : 'Active Subscription')
-                : (locale === 'ar' ? 'حساب المطعم غير مفعل أو بانتظار الدفع' : 'Subscription Inactive / Pending Payment')}
-            </span>
-            <p className="text-2xs text-ink-400 mt-0.5">
-              {r.status === 'active'
-                ? (locale === 'ar' ? 'المنيو منشور ومتاح للجمهور والطلبات نشطة.' : 'Public menu is online.')
-                : (locale === 'ar' ? 'يمكنك تفعيل الاشتراك يدوياً وتأكيد الدفع بنقرة واحدة.' : 'Manually approve payment & activate.')}
-            </p>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {normalizedWa && (
+              <a
+                href={`https://wa.me/${normalizedWa}?text=${waMessage}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-3 min-h-[36px] rounded-xl text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/35 transition-all"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>{locale === 'ar' ? 'واتساب' : 'WhatsApp'}</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setRenewOpen(v => !v)}
+              className="flex items-center gap-1.5 px-3.5 min-h-[36px] rounded-xl text-xs font-bold bg-brand-600 hover:bg-brand-500 text-white shadow-md transition-all cursor-pointer"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>{locale === 'ar' ? (renewOpen ? 'إغلاق نموذج التجديد' : 'تجديد / تمديد المهلة') : (renewOpen ? 'Close' : 'Renew / Grace')}</span>
+            </button>
           </div>
         </div>
-        {r.status !== 'active' && (
-          <button
-            type="button"
-            onClick={handleActivateSubscription}
-            disabled={activatingSub}
-            className="flex items-center gap-2 px-4 min-h-[42px] rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-all duration-200 shrink-0 active:scale-95 disabled:opacity-50 cursor-pointer"
-          >
-            {activatingSub ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
-            <span>{locale === 'ar' ? '⚡ تفعيل الاشتراك الآن' : '⚡ Activate Now'}</span>
-          </button>
+
+        {renewOpen && (
+          <form onSubmit={handleManageSubscription} className="pt-3 border-t border-ink-700/60 space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {([
+                { id: 'monthly', label: locale === 'ar' ? 'شهري (30 ي)' : 'Monthly 30d', days: 30, pay: true },
+                { id: 'yearly', label: locale === 'ar' ? 'سنوي (365 ي)' : 'Yearly 365d', days: 365, pay: true },
+                { id: 'grace', label: locale === 'ar' ? 'مهلة +7 أيام 🛡️' : '+7d Grace', days: 7, pay: false },
+                { id: 'custom', label: locale === 'ar' ? 'مدة مخصصة' : 'Custom Days', days: customDays, pay: recordPayment },
+              ] as const).map(opt => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setRenewPlan(opt.id);
+                    setCustomDays(opt.days);
+                    setRecordPayment(opt.pay);
+                  }}
+                  className={`px-2.5 py-2 rounded-xl text-2xs font-bold border transition-all cursor-pointer ${
+                    renewPlan === opt.id
+                      ? 'bg-brand-600 text-white border-brand-400'
+                      : 'bg-ink-900/70 text-ink-300 border-ink-700 hover:border-ink-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {(renewPlan === 'custom' || renewPlan === 'grace') && (
+                <div>
+                  <label className="block text-3xs text-ink-300 mb-1">
+                    {renewPlan === 'grace'
+                      ? (locale === 'ar' ? 'أيام المهلة' : 'Grace Days')
+                      : (locale === 'ar' ? 'عدد أيام الاشتراك' : 'Subscription Days')}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={3650}
+                    value={customDays}
+                    onChange={e => setCustomDays(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full px-3 py-2 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100"
+                  />
+                </div>
+              )}
+
+              {renewPlan !== 'grace' && (
+                <div>
+                  <label className="block text-3xs text-ink-300 mb-1">
+                    {locale === 'ar' ? 'طريقة الحساب' : 'Calculation Mode'}
+                  </label>
+                  <select
+                    value={renewMode}
+                    onChange={e => setRenewMode(e.target.value as 'extend' | 'reset')}
+                    className="w-full px-3 py-2 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100"
+                  >
+                    <option value="extend">{locale === 'ar' ? 'إضافة فوق المتبقي (extend)' : 'Extend remaining time'}</option>
+                    <option value="reset">{locale === 'ar' ? 'بدء من اليوم (reset)' : 'Reset from today'}</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {renewPlan !== 'grace' && (
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex items-center gap-2 text-xs text-ink-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={recordPayment}
+                    onChange={e => setRecordPayment(e.target.checked)}
+                    className="rounded border-ink-600"
+                  />
+                  <span>{locale === 'ar' ? 'تسجيل كدفعة مالية في الإيرادات' : 'Record payment order'}</span>
+                </label>
+
+                {recordPayment && (
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    placeholder={locale === 'ar' ? 'المبلغ (اختياري)' : 'Amount (optional)'}
+                    value={renewAmount}
+                    onChange={e => setRenewAmount(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100 w-40"
+                  />
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                placeholder={locale === 'ar' ? 'ملاحظة (اختياري، مثلاً: تجديد 60 درهم / وعد بالدفع الجمعة)' : 'Admin note (optional)'}
+                value={renewNote}
+                onChange={e => setRenewNote(e.target.value)}
+                className="flex-1 px-3 py-2 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100"
+              />
+              <button
+                type="submit"
+                disabled={activatingSub}
+                className="flex items-center justify-center gap-2 px-4 min-h-[38px] rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all cursor-pointer disabled:opacity-50"
+              >
+                {activatingSub ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
+                <span>
+                  {renewPlan === 'grace'
+                    ? (locale === 'ar' ? 'تطبيق المهلة الآن' : 'Apply Grace')
+                    : (locale === 'ar' ? 'تأكيد التجديد والتفعيل' : 'Confirm Renewal')}
+                </span>
+              </button>
+            </div>
+          </form>
         )}
       </div>
 
@@ -970,58 +1225,82 @@ function DetailStat({ label, value }: { label: string; value: string }) {
 }
 
 function AITab() {
+  const { locale } = useLocale();
   const [summary, setSummary] = useState<AIUsageSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
-  useEffect(() => {
-    let ok = true;
-    api.ai.summary().then(s => ok && setSummary(s)).catch(() => setError(true)).finally(() => setLoading(false));
-    return () => { ok = false; };
+  const loadAi = useCallback(() => {
+    setLoading(true);
+    setError(false);
+    api.ai.summary()
+      .then(s => setSummary(s))
+      .catch(() => setError(true))
+      .finally(() => setLoading(false));
   }, []);
 
-  if (error) return <ErrorState message="Failed to load AI usage data." />;
+  useEffect(() => {
+    loadAi();
+  }, [loadAi]);
+
+  if (error) {
+    return (
+      <ErrorState
+        message={locale === 'ar' ? 'فشل تحميل بيانات استهلاك الذكاء الاصطناعي.' : 'Failed to load AI usage data.'}
+        onRetry={loadAi}
+      />
+    );
+  }
   if (loading || !summary) return <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">{Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}</div>;
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <KPICard label="Total Scans" value={summary.totalScans} format="num" icon={<Sparkles className="w-4 h-4" />} />
-        <KPICard label="Success Rate" value={summary.successRate} format="num" icon={<CheckCircle2 className="w-4 h-4" />} accent="success" />
-        <KPICard label="Failed" value={summary.failedCount} format="num" icon={<AlertCircle className="w-4 h-4" />} accent="danger" />
-        <KPICard label="Total Cost" value={summary.totalCost} format="egp" icon={<UtensilsCrossed className="w-4 h-4" />} accent="warning" />
+        <KPICard label={locale === 'ar' ? 'إجمالي عمليات المسح' : 'Total Scans'} value={summary.totalScans} format="num" icon={<Sparkles className="w-4 h-4" />} />
+        <KPICard label={locale === 'ar' ? 'معدل النجاح (%)' : 'Success Rate (%)'} value={summary.successRate} format="num" icon={<CheckCircle2 className="w-4 h-4" />} accent="success" />
+        <KPICard label={locale === 'ar' ? 'المحاولات الفاشلة' : 'Failed'} value={summary.failedCount} format="num" icon={<AlertCircle className="w-4 h-4" />} accent="danger" />
+        <KPICard label={locale === 'ar' ? 'التكلفة الإجمالية' : 'Total Cost'} value={summary.totalCost} format="egp" icon={<UtensilsCrossed className="w-4 h-4" />} accent="warning" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
           <h3 className="text-sm font-bold text-ink-100 mb-4 flex items-center justify-between">
-            <span>Cost Over Time</span>
-            <span className="text-2xs font-medium text-amber-400/80 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">EGP Billing</span>
+            <span>{locale === 'ar' ? 'التكلفة عبر الزمن' : 'Cost Over Time'}</span>
+            <span className="text-2xs font-medium text-amber-400/80 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">
+              {locale === 'ar' ? 'بالجنيه المصري' : 'EGP Billing'}
+            </span>
           </h3>
           <LineChart data={summary.costOverTime.map(c => ({ date: c.date, value: c.cost }))} height={200} color={CHART_COLORS.warning} format={n => `EGP ${n}`} />
         </div>
         <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
-          <h3 className="text-sm font-bold text-ink-100 mb-4">Top Errors</h3>
-          <div className="space-y-3">
-            {summary.topErrors.map((e, i) => (
-              <div key={i} className="flex items-center gap-3 group">
-                <span className="text-xs font-mono text-ink-400 w-5">{i + 1}.</span>
-                <span className="text-sm text-ink-200 flex-1 truncate group-hover:text-ink-100 transition-colors">{e.error}</span>
-                <span className="text-sm font-bold text-ink-100 tabular-nums">{num(e.count)}</span>
-                <div className="w-24 h-2 bg-ink-800/80 rounded-full overflow-hidden p-0.5 border border-ink-750">
-                  <div
-                    className="h-full bg-gradient-to-r from-rose-600 to-rose-400 rounded-full transition-all duration-500 ease-out"
-                    style={{ width: `${Math.max(4, (e.count / (summary.topErrors[0]?.count || 1)) * 100)}%` }}
-                  />
+          <h3 className="text-sm font-bold text-ink-100 mb-4">{locale === 'ar' ? 'أبرز الأخطاء' : 'Top Errors'}</h3>
+          {summary.topErrors.length === 0 ? (
+            <div className="h-[180px] flex flex-col items-center justify-center text-ink-400 text-xs">
+              <CheckCircle2 className="w-6 h-6 text-emerald-400 mb-2" />
+              <span>{locale === 'ar' ? 'لا توجد أخطاء مسجلة حالياً' : 'No recorded AI errors'}</span>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {summary.topErrors.map((e, i) => (
+                <div key={i} className="flex items-center gap-3 group">
+                  <span className="text-xs font-mono text-ink-400 w-5">{i + 1}.</span>
+                  <span className="text-sm text-ink-200 flex-1 truncate group-hover:text-ink-100 transition-colors">{e.error}</span>
+                  <span className="text-sm font-bold text-ink-100 tabular-nums">{num(e.count)}</span>
+                  <div className="w-24 h-2 bg-ink-800/80 rounded-full overflow-hidden p-0.5 border border-ink-750">
+                    <div
+                      className="h-full bg-gradient-to-r from-rose-600 to-rose-400 rounded-full transition-all duration-500 ease-out"
+                      style={{ width: `${Math.max(4, (e.count / (summary.topErrors[0]?.count || 1)) * 100)}%` }}
+                    />
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
       <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
-        <h3 className="text-sm font-bold text-ink-100 mb-4">Scans by Restaurant</h3>
+        <h3 className="text-sm font-bold text-ink-100 mb-4">{locale === 'ar' ? 'عمليات المسح حسب المطعم' : 'Scans by Restaurant'}</h3>
         <BarChart
           data={summary.byRestaurant.map((r, i) => ({ label: r.name.split(' ').slice(0, 2).join(' '), value: r.scans, color: i % 2 === 0 ? CHART_COLORS.brand : CHART_COLORS.accent }))}
           height={220}
