@@ -646,8 +646,13 @@ function RestaurantDetail({
 
   const [activatingSub, setActivatingSub] = useState(false);
   const [renewOpen, setRenewOpen] = useState(false);
-  const [renewPlan, setRenewPlan] = useState<'monthly' | 'yearly' | 'grace' | 'custom'>('monthly');
+  const [renewPlan, setRenewPlan] = useState<'monthly' | 'yearly' | 'grace' | 'custom' | 'until_date'>('monthly');
   const [customDays, setCustomDays] = useState<number>(30);
+  const [untilDate, setUntilDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 30);
+    return d.toISOString().slice(0, 10);
+  });
   const [renewMode, setRenewMode] = useState<'extend' | 'reset'>('extend');
   const [recordPayment, setRecordPayment] = useState<boolean>(true);
   const [renewAmount, setRenewAmount] = useState<string>('');
@@ -675,8 +680,9 @@ function RestaurantDetail({
               : Math.max(1, Number(customDays) || 30);
         const parsedAmount = renewAmount.trim() !== '' ? Number(renewAmount) : undefined;
         resp = await api.digitalMenu.activateSubscription(r.id, {
-          plan: renewPlan,
-          duration_days: days,
+          plan: renewPlan === 'until_date' ? 'custom' : renewPlan,
+          duration_days: renewPlan === 'until_date' ? undefined : days,
+          expires_at: renewPlan === 'until_date' ? untilDate : undefined,
           mode: renewMode,
           record_payment: recordPayment,
           amount: parsedAmount !== undefined && !Number.isNaN(parsedAmount) ? parsedAmount : undefined,
@@ -842,6 +848,7 @@ function RestaurantDetail({
                 { id: 'yearly', label: locale === 'ar' ? 'سنوي (365 ي)' : 'Yearly 365d', days: 365, pay: true },
                 { id: 'grace', label: locale === 'ar' ? 'مهلة +7 أيام 🛡️' : '+7d Grace', days: 7, pay: false },
                 { id: 'custom', label: locale === 'ar' ? 'مدة مخصصة' : 'Custom Days', days: customDays, pay: recordPayment },
+                { id: 'until_date', label: locale === 'ar' ? 'حتى تاريخ محدد 📅' : 'Until Date 📅', days: customDays, pay: recordPayment },
               ] as const).map(opt => (
                 <button
                   key={opt.id}
@@ -863,6 +870,21 @@ function RestaurantDetail({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {renewPlan === 'until_date' && (
+                <div>
+                  <label className="block text-3xs text-ink-300 mb-1">
+                    {locale === 'ar' ? 'تفعيل حتى تاريخ' : 'Activate Until Date'}
+                  </label>
+                  <input
+                    type="date"
+                    min={new Date().toISOString().slice(0, 10)}
+                    value={untilDate}
+                    onChange={e => setUntilDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100"
+                  />
+                </div>
+              )}
+
               {(renewPlan === 'custom' || renewPlan === 'grace') && (
                 <div>
                   <label className="block text-3xs text-ink-300 mb-1">

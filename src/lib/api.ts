@@ -297,6 +297,7 @@ export const api = {
         | {
             plan?: string;
             duration_days?: number;
+            expires_at?: string;
             mode?: 'extend' | 'reset';
             record_payment?: boolean;
             amount?: number;
