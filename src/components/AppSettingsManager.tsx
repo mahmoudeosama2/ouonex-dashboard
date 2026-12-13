@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Settings, Save, Loader2, CheckCircle2, AlertTriangle, Tag,
   Smartphone, ExternalLink, Zap, ToggleLeft, ToggleRight,
-  ShieldAlert, RefreshCw, Layers, Check, Globe, CreditCard, ChevronRight,
-  Bell, Send, History, Radio, Phone, Link2, Wallet
+  Check, Globe, CreditCard,
+  Bell, Send, History, Phone, Link2, Wallet, Wrench, Users,
 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, errorMessage } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import { useLocale } from '@/context/LocaleContext';
 
@@ -18,42 +18,86 @@ export interface AppSettingsManagerProps {
   onNavigateGlobalSettings?: () => void;
 }
 
+type SettingsMap = Record<string, unknown>;
+type SettingValue = string | number | boolean | null;
+
+interface NotificationHistoryItem {
+  id?: string | number;
+  title?: string;
+  body?: string;
+  sent_at?: string;
+}
+
+/** C4: flat platform-settings key prefix per app. */
+const PREFIX: Record<AppSettingsManagerProps['appId'], 'menu' | 'cv' | 'dawety' | 'qr_me'> = {
+  digital_menu: 'menu',
+  cv_maker: 'cv',
+  dawaty: 'dawety',
+  qr_me: 'qr_me',
+};
+
+/**
+ * Legacy key prefixes still read as a fallback when loading (older dashboard/app builds
+ * wrote `cv_maker_*` and `dawaty_*`). New writes always use the C4 contract key and also
+ * mirror to the legacy alias so apps already on the stores keep working.
+ */
+const LEGACY_PREFIX: Partial<Record<AppSettingsManagerProps['appId'], string>> = {
+  cv_maker: 'cv_maker',
+  dawaty: 'dawaty',
+};
+
+function isSet(v: unknown): boolean {
+  return v !== undefined && v !== null && v !== '';
+}
+
 export function AppSettingsManager({
   appId,
   appNameAr,
   appNameEn,
   icon,
   descriptionAr,
-  onNavigateGlobalSettings,
 }: AppSettingsManagerProps) {
-  const { t, locale, isRTL } = useLocale();
+  const { t, locale } = useLocale();
   const toast = useToast();
+  const appName = locale === 'ar' ? appNameAr : appNameEn;
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isLoadedRef = useRef(false);
+  // Only keys changed since load are sent (POST /admin/settings merges server-side), so the
+  // dashboard never writes defaults or kill-switch "effective" values back into storage.
+  const pendingRef = useRef<SettingsMap>({});
 
-  // Full settings state
-  const [settings, setSettings] = useState<Record<string, any>>({});
+  // C11: `settings` mirrors the stored `data` (the only thing edited); `effective` is display-only.
+  const [settings, setSettings] = useState<SettingsMap>({});
+  const [effective, setEffective] = useState<SettingsMap>({});
 
-  // Prefix mapping
-  const prefix = appId === 'dawaty' ? 'dawety' : appId === 'digital_menu' ? 'menu' : appId;
+  const prefix = PREFIX[appId];
+  const legacy = LEGACY_PREFIX[appId];
 
-  // Load settings on mount
-  useEffect(() => {
+  const loadSettings = useCallback(() => {
     setLoading(true);
-    api.settings.get().then((res: any) => {
-      const data = res || {};
-      setSettings(data);
+    setLoadError(null);
+    isLoadedRef.current = false;
+    api.settings.get().then(res => {
+      setSettings(res.data || {});
+      setEffective(res.effective || res.data || {});
       setLoading(false);
       setTimeout(() => {
         isLoadedRef.current = true;
       }, 350);
-    }).catch(() => {
+    }).catch(err => {
+      setLoadError(errorMessage(err, t('appset.load_failed')));
       setLoading(false);
     });
+  }, [t]);
+
+  useEffect(() => {
+    loadSettings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appId]);
 
   // Notification broadcasting states (Bilingual Arabic & English)
@@ -62,33 +106,32 @@ export function AppSettingsManager({
   const [notifTitleEn, setNotifTitleEn] = useState('');
   const [notifBodyEn, setNotifBodyEn] = useState('');
   const [previewLang, setPreviewLang] = useState<'ar' | 'en'>('ar');
+  // C12: target ∈ all | subscribers | free; app_id ∈ digital_menu | cv_maker | dawaty | qr_me.
   const [notifTarget, setNotifTarget] = useState<'all' | 'subscribers' | 'free'>('all');
   const [notifDeepLink, setNotifDeepLink] = useState('');
   const [sendingNotif, setSendingNotif] = useState(false);
-  const [notifHistory, setNotifHistory] = useState<any[]>([]);
+  const [notifHistory, setNotifHistory] = useState<NotificationHistoryItem[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
-  // Load notification history
-  const loadNotificationHistory = () => {
+  const loadNotificationHistory = useCallback(() => {
+    setHistoryError(null);
     api.notifications.history(appId)
       .then(res => {
-        setNotifHistory(res?.data || []);
+        setNotifHistory((res?.data || []) as NotificationHistoryItem[]);
       })
-      .catch(() => {});
-  };
+      .catch(err => setHistoryError(errorMessage(err, t('appset.history_failed'))));
+  }, [appId, t]);
 
   useEffect(() => {
     loadNotificationHistory();
-  }, [appId]);
+  }, [loadNotificationHistory]);
 
   const handleSendNotification = async () => {
     const hasAr = notifTitleAr.trim() || notifBodyAr.trim();
     const hasEn = notifTitleEn.trim() || notifBodyEn.trim();
 
     if (!hasAr && !hasEn) {
-      toast.error(
-        locale === 'ar' ? 'العنوان والنص مطلوبان' : 'Title and body required',
-        locale === 'ar' ? 'يرجى كتابة عنوان ورسالة الإشعار بالعربية أو الإنجليزية على الأقل.' : 'Please enter notification title and message in at least Arabic or English.'
-      );
+      toast.error(t('appset.notif_required'), t('appset.notif_required_desc'));
       return;
     }
 
@@ -112,15 +155,9 @@ export function AppSettingsManager({
       });
 
       if (res?.fcm_dispatched) {
-        toast.success(
-          locale === 'ar' ? 'تم البث الفوري عبر Google FCM! 🚀⚡' : 'Pushed Instantly via Google FCM! 🚀⚡',
-          locale === 'ar' ? `وصل الإشعار فورياً لشريط إشعارات هواتف مستخدمي ${appNameAr} في أقل من ثانية واحدة.` : `Bilingual broadcast dispatched instantly via FCM to ${appNameEn} users in < 1s.`
-        );
+        toast.success(t('appset.notif_pushed'), t('appset.notif_pushed_desc', { app: appName }));
       } else {
-        toast.success(
-          locale === 'ar' ? 'تم نشر الإشعار بنجاح 📢' : 'Notification Broadcasted 📢',
-          locale === 'ar' ? `تم حفظ الإشعار كإعلان للتطبيق. للبث الفوري المباشر لشاشات الهواتف (< 1 ثانية)، يرجى إدخال FCM Server Key في الأسفل.` : `Notification saved. To enable instant lockscreen push (< 1s), configure FCM Server Key below.`
-        );
+        toast.success(t('appset.notif_saved'), t('appset.notif_saved_desc'));
       }
 
       if (res?.data) {
@@ -134,165 +171,157 @@ export function AppSettingsManager({
       setNotifTitleEn('');
       setNotifBodyEn('');
       setNotifDeepLink('');
-    } catch {
-      toast.error(
-        locale === 'ar' ? 'فشل إرسال الإشعار' : 'Failed to send notification',
-        locale === 'ar' ? 'يرجى التحقق من الاتصال والمحاولة مرة أخرى.' : 'Please check connection and try again.'
-      );
+    } catch (err) {
+      toast.error(t('appset.notif_failed'), errorMessage(err, t('appset.notif_failed_desc')));
     } finally {
       setSendingNotif(false);
     }
   };
 
-  // Save settings payload helper
-  const savePayload = async (data: Record<string, any>, showToast = false) => {
+  /** Flushes the pending changed keys to the server. */
+  const flushPending = async (showToast = false) => {
+    const payload = pendingRef.current;
+    if (Object.keys(payload).length === 0) {
+      if (showToast) toast.success(t('appset.saved'), t('appset.saved_desc', { app: appName }));
+      return;
+    }
+    pendingRef.current = {};
     setAutoSaveStatus('saving');
     setSaving(true);
     try {
-      await api.settings.save(data);
+      await api.settings.save(payload);
       setAutoSaveStatus('saved');
-      if (showToast) {
-        toast.success(
-          locale === 'ar' ? 'تم حفظ وتطبيق الإعدادات' : 'Settings Saved',
-          locale === 'ar' ? `تم تحديث إعدادات تطبيق ${appNameAr} بنجاح.` : `${appNameEn} settings updated successfully.`
-        );
-      }
+      if (showToast) toast.success(t('appset.saved'), t('appset.saved_desc', { app: appName }));
+      // Refresh `effective` (kill-switch overrides) without touching the edited data.
+      api.settings.get().then(res => setEffective(res.effective || res.data || {})).catch(() => {
+        // Display-only refresh; the save itself already succeeded and was reported.
+      });
       setTimeout(() => {
         setAutoSaveStatus(prev => (prev === 'saved' ? 'idle' : prev));
       }, 2500);
-    } catch {
+    } catch (err) {
+      // Put the failed keys back so the next save retries them.
+      pendingRef.current = { ...payload, ...pendingRef.current };
       setAutoSaveStatus('error');
-      toast.error(
-        locale === 'ar' ? 'فشل الحفظ' : 'Save Failed',
-        locale === 'ar' ? 'حدث خطأ أثناء حفظ الإعدادات، يرجى المحاولة مرة أخرى.' : 'Could not save settings. Please try again.'
-      );
+      toast.error(t('appset.save_failed'), errorMessage(err, t('appset.save_failed_desc')));
     } finally {
       setSaving(false);
     }
   };
 
+  /** Applies changes locally, queues them, and saves (debounced or immediately). */
+  const applyChanges = (changes: SettingsMap, immediate: boolean) => {
+    setSettings(prev => ({ ...prev, ...changes }));
+    pendingRef.current = { ...pendingRef.current, ...changes };
+    if (!isLoadedRef.current) return;
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (immediate) {
+      flushPending(true);
+    } else {
+      setAutoSaveStatus('saving');
+      debounceTimerRef.current = setTimeout(() => {
+        flushPending(false);
+      }, 800);
+    }
+  };
+
+  /** Mirrors a contract key `${prefix}_x` to its legacy alias `${legacy}_x`. */
+  const withLegacy = (key: string, val: SettingValue): SettingsMap => {
+    const out: SettingsMap = { [key]: val };
+    if (legacy && key.startsWith(`${prefix}_`) && !key.includes('_price')) {
+      out[`${legacy}${key.slice(prefix.length)}`] = val;
+    }
+    return out;
+  };
+
   // Field change with debounce
-  const updateField = (key: string, val: any, extraKeys?: Record<string, any>) => {
-    setSettings(prev => {
-      const next = { ...prev, [key]: val, ...(extraKeys || {}) };
-
-      // CV maker link synchronization
-      if (key === 'cv_maker_app_store_url') next.cv_app_store_url = val;
-      if (key === 'cv_maker_play_store_url') next.cv_play_store_url = val;
-
-      // Dawaty link synchronization
-      if (key === 'dawaty_app_store_url') next.dawety_app_store_url = val;
-      if (key === 'dawaty_play_store_url') next.dawety_play_store_url = val;
-
-      // Payment per-app synchronization
-      if (key === 'dawety_vodafone_cash_number' || key === 'dawaty_vodafone_cash_number') {
-        next.dawety_vodafone_cash_number = val;
-        next.dawaty_vodafone_cash_number = val;
-      }
-      if (key === 'dawety_vodafone_cash_link' || key === 'dawaty_vodafone_cash_link') {
-        next.dawety_vodafone_cash_link = val;
-        next.dawaty_vodafone_cash_link = val;
-      }
-      if (key === 'dawety_vodafone_cash_enabled' || key === 'dawaty_vodafone_cash_enabled') {
-        next.dawety_vodafone_cash_enabled = val;
-        next.dawaty_vodafone_cash_enabled = val;
-      }
-      if (key === 'dawety_instapay_address' || key === 'dawaty_instapay_address') {
-        next.dawety_instapay_address = val;
-        next.dawaty_instapay_address = val;
-      }
-      if (key === 'dawety_instapay_link' || key === 'dawaty_instapay_link') {
-        next.dawety_instapay_link = val;
-        next.dawaty_instapay_link = val;
-      }
-      if (key === 'dawety_instapay_enabled' || key === 'dawaty_instapay_enabled') {
-        next.dawety_instapay_enabled = val;
-        next.dawaty_instapay_enabled = val;
-      }
-
-      if (key === 'cv_maker_vodafone_cash_number' || key === 'cv_vodafone_cash_number') {
-        next.cv_maker_vodafone_cash_number = val;
-        next.cv_vodafone_cash_number = val;
-      }
-      if (key === 'cv_maker_vodafone_cash_link' || key === 'cv_vodafone_cash_link') {
-        next.cv_maker_vodafone_cash_link = val;
-        next.cv_vodafone_cash_link = val;
-      }
-      if (key === 'cv_maker_vodafone_cash_enabled' || key === 'cv_vodafone_cash_enabled') {
-        next.cv_maker_vodafone_cash_enabled = val;
-        next.cv_vodafone_cash_enabled = val;
-      }
-      if (key === 'cv_maker_instapay_address' || key === 'cv_instapay_address') {
-        next.cv_maker_instapay_address = val;
-        next.cv_instapay_address = val;
-      }
-      if (key === 'cv_maker_instapay_link' || key === 'cv_instapay_link') {
-        next.cv_maker_instapay_link = val;
-        next.cv_instapay_link = val;
-      }
-      if (key === 'cv_maker_instapay_enabled' || key === 'cv_instapay_enabled') {
-        next.cv_maker_instapay_enabled = val;
-        next.cv_instapay_enabled = val;
-      }
-
-      if (isLoadedRef.current) {
-        setAutoSaveStatus('saving');
-        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = setTimeout(() => {
-          savePayload(next, false);
-        }, 800);
-      }
-      return next;
-    });
+  const updateField = (key: string, val: SettingValue, extraKeys?: SettingsMap) => {
+    applyChanges({ ...withLegacy(key, val), ...(extraKeys || {}) }, false);
   };
 
   // Immediate toggle
-  const handleToggle = (key: string, explicitVal?: boolean, extraKeys?: Record<string, any>) => {
-    setSettings(prev => {
-      const nextVal = explicitVal !== undefined ? explicitVal : !prev[key];
-      const next = { ...prev, [key]: nextVal, ...(extraKeys || {}) };
-      savePayload(next, true);
-      return next;
-    });
+  const handleToggle = (key: string, explicitVal?: boolean, extraKeys?: SettingsMap) => {
+    const nextVal = explicitVal !== undefined ? explicitVal : !readBool(key, false);
+    applyChanges({ ...withLegacy(key, nextVal), ...(extraKeys || {}) }, true);
   };
 
   // Manual save button
   const handleManualSave = async () => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-    await savePayload(settings, true);
+    await flushPending(true);
   };
+
+  /** Reads `${prefix}_x`, falling back to the legacy alias. */
+  function read(key: string): unknown {
+    if (isSet(settings[key])) return settings[key];
+    if (legacy && key.startsWith(`${prefix}_`)) {
+      const alt = `${legacy}${key.slice(prefix.length)}`;
+      if (isSet(settings[alt])) return settings[alt];
+    }
+    return undefined;
+  }
+  function readBool(key: string, fallback: boolean): boolean {
+    const v = read(key);
+    return v === undefined ? fallback : !!v;
+  }
+  function readStr(key: string, fallback = ''): string {
+    const v = read(key);
+    return v === undefined ? fallback : String(v);
+  }
+  function readNum(key: string, fallback: number): number {
+    const v = read(key);
+    const n = Number(v);
+    return v === undefined || Number.isNaN(n) ? fallback : n;
+  }
 
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="w-6 h-6 text-brand-400 animate-spin" />
-          <span className="text-xs text-ink-400">
-            {locale === 'ar' ? `جاري تحميل إعدادات ${appNameAr}...` : `Loading ${appNameEn} settings...`}
-          </span>
+          <span className="text-xs text-ink-400">{t('appset.loading', { app: appName })}</span>
         </div>
       </div>
     );
   }
 
-  // ── Specific app values ──
-  const isGlobalFreeMode = !!settings.global_emergency_free_mode;
-
-  // App free mode logic
-  let isAppFreeMode = false;
-  if (appId === 'cv_maker') {
-    isAppFreeMode = !!(settings.cv_free_mode ?? settings.cv_maker_free_mode ?? !settings.cv_maker_payment_enabled);
-  } else if (appId === 'dawaty') {
-    isAppFreeMode = !!settings.dawaty_free_mode;
-  } else if (appId === 'digital_menu') {
-    isAppFreeMode = !!settings.menu_free_mode;
-  } else if (appId === 'qr_me') {
-    isAppFreeMode = !!(settings.qr_me_free_mode ?? !settings.qr_me_payment_enabled);
+  if (loadError) {
+    return (
+      <div className="p-5 rounded-2xl bg-danger-500/10 border border-danger-500/30 flex items-start gap-3" role="alert">
+        <AlertTriangle className="w-5 h-5 text-danger-400 shrink-0 mt-0.5" />
+        <div className="text-xs space-y-2">
+          <p className="font-bold text-danger-300">{t('appset.load_failed')}</p>
+          <p className="text-ink-300">{loadError}</p>
+          <button type="button" onClick={loadSettings} className="btn-secondary text-xs">{t('state.try_again')}</button>
+        </div>
+      </div>
+    );
   }
 
-  const effectiveFreeMode = isGlobalFreeMode || isAppFreeMode;
+  // ── Kill switch (C4 `global_kill_switch`, legacy `global_emergency_free_mode`) ──
+  const isGlobalFreeMode = !!(settings.global_kill_switch ?? settings.global_emergency_free_mode)
+    || !!(effective.global_kill_switch ?? effective.global_emergency_free_mode);
 
-  // Payment Gateway Keys per app
+  // App free mode (stored value from `data`)
+  const freeKey = `${prefix}_free_mode`;
+  let isAppFreeMode: boolean;
+  if (appId === 'cv_maker') {
+    isAppFreeMode = !!(read('cv_free_mode') ?? settings.cv_maker_free_mode ?? (settings.cv_maker_payment_enabled === false));
+  } else if (appId === 'qr_me') {
+    // PAY-17: default is paid (false) when nothing is stored.
+    isAppFreeMode = !!(read('qr_me_free_mode') ?? (settings.qr_me_payment_enabled === false));
+  } else {
+    isAppFreeMode = readBool(freeKey, false);
+  }
+  const effectiveFreeValue = effective[freeKey] ?? (appId === 'dawaty' ? effective.dawaty_free_mode : undefined);
+  const effectiveFreeMode = isGlobalFreeMode || isAppFreeMode || effectiveFreeValue === true;
+  const forcedByKillSwitch = isGlobalFreeMode && !isAppFreeMode;
+
+  // C14: maintenance mode per app
+  const maintenanceKey = `${prefix}_maintenance_mode`;
+  const isMaintenance = readBool(maintenanceKey, false);
+
+  // Payment Gateway Keys per app (C4)
   const vcKey = `${prefix}_vodafone_cash_number`;
   const vcLinkKey = `${prefix}_vodafone_cash_link`;
   const vcEnabledKey = `${prefix}_vodafone_cash_enabled`;
@@ -300,36 +329,21 @@ export function AppSettingsManager({
   const ipLinkKey = `${prefix}_instapay_link`;
   const ipEnabledKey = `${prefix}_instapay_enabled`;
 
-  const appVcNumber = settings[vcKey] ?? (appId === 'dawaty' ? settings.dawaty_vodafone_cash_number : '') ?? settings.vodafone_cash_number ?? '01019603225';
-  const appVcLink = settings[vcLinkKey] ?? (appId === 'dawaty' ? settings.dawaty_vodafone_cash_link : '') ?? settings.vodafone_cash_link ?? 'http://vf.eg/vfcash?id=mt&qrId=LANXrg';
-  const isVcEnabled = settings[vcEnabledKey] !== undefined ? !!settings[vcEnabledKey] : (appId === 'dawaty' && settings.dawaty_vodafone_cash_enabled !== undefined ? !!settings.dawaty_vodafone_cash_enabled : true);
+  // Payment number fallback chain: app-specific -> global stored -> global effective.
+  const appVcNumber = readStr(vcKey);
+  const globalVcNumber = String(settings.vodafone_cash_number ?? effective.vodafone_cash_number ?? '');
+  const appVcLink = readStr(vcLinkKey);
+  const globalVcLink = String(settings.vodafone_cash_link ?? effective.vodafone_cash_link ?? '');
+  const isVcEnabled = readBool(vcEnabledKey, true);
 
-  const appIpAddress = settings[ipAddrKey] ?? (appId === 'dawaty' ? settings.dawaty_instapay_address : '') ?? settings.instapay_address ?? 'ouonex@instapay';
-  const appIpLink = settings[ipLinkKey] ?? (appId === 'dawaty' ? settings.dawaty_instapay_link : '') ?? settings.instapay_link ?? 'https://ipn.eg/S/mahmoudeosama/instapay/7gXQWO';
-  const isIpEnabled = settings[ipEnabledKey] !== undefined ? !!settings[ipEnabledKey] : (appId === 'dawaty' && settings.dawaty_instapay_enabled !== undefined ? !!settings.dawaty_instapay_enabled : true);
+  const appIpAddress = readStr(ipAddrKey);
+  const globalIpAddress = String(settings.instapay_address ?? effective.instapay_address ?? '');
+  const appIpLink = readStr(ipLinkKey);
+  const globalIpLink = String(settings.instapay_link ?? effective.instapay_link ?? '');
+  const isIpEnabled = readBool(ipEnabledKey, true);
 
   const togglePaymentMethod = (methodKey: string) => {
-    const currentVal = settings[methodKey] !== undefined ? !!settings[methodKey] : true;
-    const nextVal = !currentVal;
-    let extra: Record<string, any> = {};
-    if (appId === 'dawaty') {
-      if (methodKey.includes('vodafone_cash')) {
-        extra.dawety_vodafone_cash_enabled = nextVal;
-        extra.dawaty_vodafone_cash_enabled = nextVal;
-      } else if (methodKey.includes('instapay')) {
-        extra.dawety_instapay_enabled = nextVal;
-        extra.dawaty_instapay_enabled = nextVal;
-      }
-    } else if (appId === 'cv_maker') {
-      if (methodKey.includes('vodafone_cash')) {
-        extra.cv_maker_vodafone_cash_enabled = nextVal;
-        extra.cv_vodafone_cash_enabled = nextVal;
-      } else if (methodKey.includes('instapay')) {
-        extra.cv_maker_instapay_enabled = nextVal;
-        extra.cv_instapay_enabled = nextVal;
-      }
-    }
-    handleToggle(methodKey, nextVal, extra);
+    handleToggle(methodKey, !readBool(methodKey, true));
   };
 
   // Version Control Keys
@@ -338,65 +352,71 @@ export function AppSettingsManager({
   const forceKey = `${prefix}_force_update`;
   const titleArKey = `${prefix}_update_title_ar`;
   const msgArKey = `${prefix}_update_message_ar`;
-  const playKey = prefix === 'cv_maker' ? 'cv_maker_play_store_url' : prefix === 'dawety' ? 'dawaty_play_store_url' : `${prefix}_play_store_url`;
-  const iosKey = prefix === 'cv_maker' ? 'cv_maker_app_store_url' : prefix === 'dawety' ? 'dawaty_app_store_url' : `${prefix}_app_store_url`;
+  // Store URL keys keep their historical names (read by the public "Powered by" pages).
+  const playKey = appId === 'cv_maker' ? 'cv_maker_play_store_url' : appId === 'dawaty' ? 'dawaty_play_store_url' : `${prefix}_play_store_url`;
+  const iosKey = appId === 'cv_maker' ? 'cv_maker_app_store_url' : appId === 'dawaty' ? 'dawaty_app_store_url' : `${prefix}_app_store_url`;
+  const storeAliases = (key: string, val: string): SettingsMap => {
+    if (key === 'cv_maker_app_store_url') return { cv_app_store_url: val };
+    if (key === 'cv_maker_play_store_url') return { cv_play_store_url: val };
+    if (key === 'dawaty_app_store_url') return { dawety_app_store_url: val };
+    if (key === 'dawaty_play_store_url') return { dawety_play_store_url: val };
+    return {};
+  };
 
-  const latestVersion = settings[latestKey] || '1.0.0';
-  const minVersion = settings[minKey] || '1.0.0';
-  const isForceUpdate = !!settings[forceKey];
-  const updateTitleAr = settings[titleArKey] || 'تحديث جديد متوفر!';
-  const updateMsgAr = settings[msgArKey] || 'يرجى التحديث للحصول على أفضل تجربة.';
-  const playStoreUrl = settings[playKey] || '';
-  const appStoreUrl = settings[iosKey] || '';
+  const latestVersion = readStr(latestKey, '1.0.0');
+  const minVersion = readStr(minKey, '1.0.0');
+  const isForceUpdate = readBool(forceKey, false);
+  const updateTitleAr = readStr(titleArKey);
+  const updateMsgAr = readStr(msgArKey);
+  const playStoreUrl = String(settings[playKey] ?? '');
+  const appStoreUrl = String(settings[iosKey] ?? '');
 
   const hasUpdatePending = latestVersion !== minVersion;
 
-  // Toggle app free mode handler
+  // Toggle app free mode handler (writes contract key + legacy aliases)
   const toggleAppFreeMode = () => {
     const nextVal = !isAppFreeMode;
-    let extra: Record<string, any> = {};
-
     if (appId === 'cv_maker') {
-      extra = {
-        cv_free_mode: nextVal,
-        cv_maker_free_mode: nextVal,
-        cv_maker_payment_enabled: !nextVal,
-      };
-      handleToggle('cv_free_mode', nextVal, extra);
+      handleToggle('cv_free_mode', nextVal, { cv_maker_free_mode: nextVal, cv_maker_payment_enabled: !nextVal });
     } else if (appId === 'dawaty') {
-      handleToggle('dawaty_free_mode', nextVal);
+      handleToggle('dawety_free_mode', nextVal, { dawaty_free_mode: nextVal });
     } else if (appId === 'digital_menu') {
       handleToggle('menu_free_mode', nextVal);
     } else if (appId === 'qr_me') {
-      extra = {
-        qr_me_free_mode: nextVal,
-        qr_me_payment_enabled: !nextVal,
-      };
-      handleToggle('qr_me_free_mode', nextVal, extra);
+      handleToggle('qr_me_free_mode', nextVal, { qr_me_payment_enabled: !nextVal });
     }
   };
 
   // Quick Action: Stop all update popups
   const handleStopUpdates = () => {
-    const next = {
-      ...settings,
-      [minKey]: latestVersion,
-      [forceKey]: false,
-    };
-    setSettings(next);
-    savePayload(next, true);
+    applyChanges({ ...withLegacy(minKey, latestVersion), ...withLegacy(forceKey, false) }, true);
   };
 
   // Quick Action: Enforce force update now
   const handleEnforceForceUpdate = () => {
-    const next = {
-      ...settings,
-      [minKey]: latestVersion,
-      [forceKey]: true,
-    };
-    setSettings(next);
-    savePayload(next, true);
+    applyChanges({ ...withLegacy(minKey, latestVersion), ...withLegacy(forceKey, true) }, true);
   };
+
+  const priceInput = (key: string, fallback: number, labelKey: string) => (
+    <div>
+      <label htmlFor={`price-${key}`} className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
+        {t(labelKey)}
+      </label>
+      <div className="relative max-w-xs">
+        <input
+          id={`price-${key}`}
+          type="number"
+          min={0}
+          value={readNum(key, fallback)}
+          onChange={e => updateField(key, Number(e.target.value))}
+          className="input w-full min-h-[42px] rounded-xl ps-3 pe-12 text-sm font-semibold"
+        />
+        <span className="absolute top-1/2 -translate-y-1/2 end-3 text-xs font-bold text-ink-400">
+          {t('appset.egp')}
+        </span>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6 max-w-4xl animate-fade-in">
@@ -409,14 +429,14 @@ export function AppSettingsManager({
           <div>
             <div className="flex items-center gap-2.5">
               <h2 className="text-base font-bold text-ink-50">
-                {locale === 'ar' ? `إعدادات ${appNameAr}` : `${appNameEn} Settings`}
+                {t('appset.appnameen_settings', { appNameAr, appNameEn })}
               </h2>
               <span className="text-2xs font-semibold px-2.5 py-0.5 rounded-full bg-ink-800 text-ink-300 border border-ink-700">
                 {appId}
               </span>
             </div>
             <p className="text-xs text-ink-400 mt-0.5">
-              {descriptionAr || (locale === 'ar' ? 'التحكم في بوابات الدفع، التحديثات الإجبارية، وروابط المتاجر الخاصة بالتطبيق.' : 'Manage paywalls, forced updates, and store links.')}
+              {descriptionAr || (t('appset.manage_paywalls_forced_updates_and'))}
             </p>
           </div>
         </div>
@@ -426,19 +446,19 @@ export function AppSettingsManager({
           {autoSaveStatus === 'saving' && (
             <span className="flex items-center gap-1.5 text-xs text-brand-400 bg-brand-500/10 px-3 py-1.5 rounded-full border border-brand-500/20 animate-pulse font-semibold">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>{locale === 'ar' ? 'جاري الحفظ...' : 'Saving...'}</span>
+              <span>{t('appset.saving')}</span>
             </span>
           )}
           {autoSaveStatus === 'saved' && (
             <span className="flex items-center gap-1.5 text-xs text-success-400 bg-success-500/10 px-3 py-1.5 rounded-full border border-success-500/20 font-semibold">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{locale === 'ar' ? 'تم الحفظ تلقائياً ✓' : 'Auto-saved ✓'}</span>
+              <span>{t('appset.auto_saved')}</span>
             </span>
           )}
           {autoSaveStatus === 'idle' && (
             <span className="text-2xs text-ink-500 flex items-center gap-1 font-medium">
               <Zap className="w-3.5 h-3.5 text-brand-400" />
-              <span>{locale === 'ar' ? 'متزامن تلقائياً' : 'Auto-synced'}</span>
+              <span>{t('appset.auto_synced')}</span>
             </span>
           )}
           <button
@@ -452,19 +472,13 @@ export function AppSettingsManager({
         </div>
       </div>
 
-      {/* Global Emergency Free Mode Warning if Active */}
+      {/* C11: kill switch forces values; the stored values below are unchanged. */}
       {isGlobalFreeMode && (
-        <div className="p-4.5 rounded-2xl bg-rose-950/40 border border-rose-500/50 flex items-start gap-3.5 text-rose-200 shadow-md">
+        <div role="status" className="p-4.5 rounded-2xl bg-rose-950/40 border border-rose-500/50 flex items-start gap-3.5 text-rose-200 shadow-md">
           <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
           <div className="text-xs space-y-1">
-            <p className="font-bold">
-              {locale === 'ar' ? '⚠️ وضع الطوارئ الشامل مفعّل على مستوى المنصة' : '⚠️ Global Emergency Free Mode is Active'}
-            </p>
-            <p className="text-rose-300/80">
-              {locale === 'ar'
-                ? 'تم تفعيل زر الطوارئ العام في الإعدادات الرئيسية، مما يجعل جميع التطبيقات مجانية بنسبة 100% بغض النظر عن إعدادات هذا التطبيق الفردية.'
-                : 'Emergency kill-switch is ON globally. All apps are forced into 100% free mode.'}
-            </p>
+            <p className="font-bold">{t('appset.kill_title')}</p>
+            <p className="text-rose-300/80">{t('appset.kill_desc')}</p>
           </div>
         </div>
       )}
@@ -478,10 +492,10 @@ export function AppSettingsManager({
             </div>
             <div>
               <h3 className="text-sm font-bold text-ink-100">
-                {locale === 'ar' ? 'التحكم في الدفع والتسعير (Paywall & Pricing)' : 'Paywall & Pricing Control'}
+                {t('appset.paywall_pricing_control')}
               </h3>
               <p className="text-2xs text-ink-400 mt-0.5">
-                {locale === 'ar' ? 'التبديل بين الوضع المجاني والمدفوع وتحديد أسعار باقات التطبيق.' : 'Toggle between Free and Paid modes and configure pricing.'}
+                {t('appset.toggle_between_free_and_paid')}
               </p>
             </div>
           </div>
@@ -493,8 +507,8 @@ export function AppSettingsManager({
               : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
           }`}>
             {effectiveFreeMode
-              ? (locale === 'ar' ? 'الوضع الحالي: مجاني 100%' : 'Current: 100% Free')
-              : (locale === 'ar' ? 'الوضع الحالي: مدفوع' : 'Current: Paid Mode')}
+              ? (t('appset.current_100_free'))
+              : (t('appset.current_paid_mode'))}
           </span>
         </div>
 
@@ -507,18 +521,16 @@ export function AppSettingsManager({
           <div>
             <div className="flex items-center gap-2">
               <h4 className="text-xs font-bold text-ink-100">
-                {locale === 'ar' ? 'الوضع المجاني للتطبيق (Store Review / Free Mode)' : 'App Free Mode'}
+                {t('appset.app_free_mode')}
               </h4>
               <span className={`text-3xs font-bold px-2.5 py-0.5 rounded-full ${
                 isAppFreeMode ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-ink-800 text-ink-400'
               }`}>
-                {isAppFreeMode ? (locale === 'ar' ? 'مفعّل (مجاني)' : 'Enabled') : (locale === 'ar' ? 'معطّل (مدفوع)' : 'Disabled')}
+                {isAppFreeMode ? (t('appset.enabled')) : (t('appset.disabled'))}
               </span>
             </div>
             <p className="text-2xs text-ink-400 mt-1 max-w-xl">
-              {locale === 'ar'
-                ? 'عند التفعيل، يستطيع جميع المستخدمين استخدام كافة ميزات التطبيق مجاناً دون المطالبة بأي دفع أو اشتراك (مهم جداً أثناء مراجعات Apple و Google Play).'
-                : 'When enabled, all users can use the app for free with no paywall prompt (essential for Store Reviews).'}
+              {t('appset.when_enabled_all_users_can')}
             </p>
           </div>
 
@@ -532,136 +544,124 @@ export function AppSettingsManager({
             }`}
           >
             {isAppFreeMode ? <ToggleRight className="w-4 h-4 text-emerald-400" /> : <ToggleLeft className="w-4 h-4 text-ink-400" />}
-            <span>{isAppFreeMode ? (locale === 'ar' ? 'التحويل إلى مدفوع' : 'Switch to Paid') : (locale === 'ar' ? 'التحويل إلى مجاني' : 'Switch to Free')}</span>
+            <span>{isAppFreeMode ? (t('appset.switch_to_paid')) : (t('appset.switch_to_free'))}</span>
           </button>
         </div>
 
-        {/* Pricing Inputs based on app */}
+        {/* C14: Maintenance mode per app */}
+        <div className={`p-4.5 rounded-xl border transition-all duration-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+          isMaintenance ? 'bg-amber-950/20 border-amber-500/40' : 'bg-ink-950/50 border-ink-800'
+        }`}>
+          <div>
+            <div className="flex items-center gap-2">
+              <Wrench className="w-4 h-4 text-amber-400" />
+              <h4 className="text-xs font-bold text-ink-100">{t('appset.maintenance_title')}</h4>
+              <span className={`text-3xs font-bold px-2.5 py-0.5 rounded-full ${isMaintenance ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-ink-800 text-ink-400'}`}>
+                {isMaintenance ? t('appset.on') : t('appset.off')}
+              </span>
+            </div>
+            <p className="text-2xs text-ink-400 mt-1 max-w-xl">{t('appset.maintenance_desc')}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleToggle(maintenanceKey, !isMaintenance)}
+            aria-pressed={isMaintenance}
+            className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all duration-200 shrink-0 active:scale-95 cursor-pointer ${
+              isMaintenance
+                ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40'
+                : 'bg-ink-800 hover:bg-ink-700 text-ink-200 border border-ink-700'
+            }`}
+          >
+            {isMaintenance ? <ToggleRight className="w-4 h-4 text-amber-400 rtl:-scale-x-100" /> : <ToggleLeft className="w-4 h-4 text-ink-400 rtl:-scale-x-100" />}
+            <span>{isMaintenance ? t('appset.maintenance_disable') : t('appset.maintenance_enable')}</span>
+          </button>
+        </div>
+
+        {/* Pricing Inputs based on app (C4 keys) */}
         <div className="space-y-4 pt-1">
           {appId === 'dawaty' && (
             <div>
-              <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
-                {locale === 'ar' ? 'سعر حجز الدعوة الواحدة (بالجنيه المصري)' : 'Single Invitation Price (EGP)'}
-              </label>
-              <div className="relative max-w-xs">
-                <input
-                  type="number"
-                  min={0}
-                  value={settings.dawaty_invitation_price ?? 150}
-                  onChange={e => updateField('dawaty_invitation_price', Number(e.target.value))}
-                  className="input w-full min-h-[42px] rounded-xl pl-3 pr-12 text-sm font-semibold"
-                />
-                <span className={`absolute top-1/2 -translate-y-1/2 text-xs font-bold text-ink-400 ${isRTL ? 'left-3' : 'right-3'}`}>
-                  {locale === 'ar' ? 'ج.م' : 'EGP'}
-                </span>
-              </div>
-              <p className="text-3xs text-ink-500 mt-1">
-                {locale === 'ar' ? 'السعر الذي يظهر للمستخدم في شاشة الدفع لتأكيد حجز الدعوة الإلكترونية.' : 'The price shown to users on checkout.'}
-              </p>
+              {priceInput('dawaty_invitation_price', 150, 'appset.price_dawaty')}
+              <p className="text-3xs text-ink-500 mt-1">{t('appset.price_dawaty_hint')}</p>
             </div>
           )}
 
           {appId === 'digital_menu' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'سعر الاشتراك الشهري للمطعم (ج.م / شهر)' : 'Monthly Restaurant Price (EGP/mo)'}
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min={0}
-                    value={settings.menu_price_monthly ?? 100}
-                    onChange={e => updateField('menu_price_monthly', Number(e.target.value))}
-                    className="input w-full min-h-[42px] rounded-xl pl-3 pr-12 text-sm font-semibold"
-                  />
-                  <span className={`absolute top-1/2 -translate-y-1/2 text-xs font-bold text-ink-400 ${isRTL ? 'left-3' : 'right-3'}`}>
-                    {locale === 'ar' ? 'ج.م' : 'EGP'}
-                  </span>
-                </div>
-              </div>
-              <div>
-                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'سعر الاشتراك السنوي للمطعم (ج.م / سنة)' : 'Yearly Restaurant Price (EGP/yr)'}
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min={0}
-                    value={settings.menu_price_yearly ?? 1000}
-                    onChange={e => updateField('menu_price_yearly', Number(e.target.value))}
-                    className="input w-full min-h-[42px] rounded-xl pl-3 pr-12 text-sm font-semibold"
-                  />
-                  <span className={`absolute top-1/2 -translate-y-1/2 text-xs font-bold text-ink-400 ${isRTL ? 'left-3' : 'right-3'}`}>
-                    {locale === 'ar' ? 'ج.م' : 'EGP'}
-                  </span>
-                </div>
-              </div>
+              {priceInput('menu_price_monthly', 100, 'appset.price_menu_monthly')}
+              {priceInput('menu_price_yearly', 1000, 'appset.price_menu_yearly')}
             </div>
           )}
 
           {appId === 'cv_maker' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'سعر تصدير السيرة الذاتية PDF الواحدة' : 'Single PDF Export Price'}
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min={0}
-                    value={settings.cv_price_single ?? settings.cv_maker_pdf_price ?? 25}
-                    onChange={e => {
-                      const val = Number(e.target.value);
-                      updateField('cv_price_single', val, { cv_maker_pdf_price: val });
-                    }}
-                    className="input w-full min-h-[42px] rounded-xl pl-3 pr-12 text-sm font-semibold"
-                  />
-                  <span className={`absolute top-1/2 -translate-y-1/2 text-xs font-bold text-ink-400 ${isRTL ? 'left-3' : 'right-3'}`}>
-                    {locale === 'ar' ? 'ج.م' : 'EGP'}
-                  </span>
-                </div>
-              </div>
-              <div>
-                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'سعر اشتراك القوالب غير المحدود' : 'Unlimited Subscription Price'}
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min={0}
-                    value={settings.cv_price_subscription ?? 120}
-                    onChange={e => updateField('cv_price_subscription', Number(e.target.value))}
-                    className="input w-full min-h-[42px] rounded-xl pl-3 pr-12 text-sm font-semibold"
-                  />
-                  <span className={`absolute top-1/2 -translate-y-1/2 text-xs font-bold text-ink-400 ${isRTL ? 'left-3' : 'right-3'}`}>
-                    {locale === 'ar' ? 'ج.م' : 'EGP'}
-                  </span>
-                </div>
-              </div>
+              {priceInput('cv_price_single', Number(settings.cv_maker_pdf_price ?? 25), 'appset.price_cv_single')}
+              {priceInput('cv_price_subscription', 120, 'appset.price_cv_subscription')}
             </div>
           )}
 
-          {appId === 'qr_me' && (
-            <div>
-              <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
-                {locale === 'ar' ? 'سعر قالب الباركود VIP والتحميل عالي الدقة' : 'VIP QR Template Price (EGP)'}
-              </label>
-              <div className="relative max-w-xs">
-                <input
-                  type="number"
-                  min={0}
-                  value={settings.qr_me_vip_price ?? 15}
-                  onChange={e => updateField('qr_me_vip_price', Number(e.target.value))}
-                  className="input w-full min-h-[42px] rounded-xl pl-3 pr-12 text-sm font-semibold"
-                />
-                <span className={`absolute top-1/2 -translate-y-1/2 text-xs font-bold text-ink-400 ${isRTL ? 'left-3' : 'right-3'}`}>
-                  {locale === 'ar' ? 'ج.م' : 'EGP'}
-                </span>
-              </div>
-            </div>
+          {appId === 'qr_me' && priceInput('qr_me_vip_price', 15, 'appset.price_qr_vip')}
+
+          {forcedByKillSwitch && (
+            <p className="text-2xs text-rose-300 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('appset.prices_overridden')}</span>
+            </p>
           )}
         </div>
+
+        {/* C14: Dawety feature limits */}
+        {appId === 'dawaty' && (
+          <div className="p-4.5 rounded-xl bg-ink-950/60 border border-ink-800/80 space-y-3">
+            <h4 className="text-xs font-bold text-ink-100 flex items-center gap-2">
+              <Users className="w-4 h-4 text-brand-400" />
+              <span>{t('appset.features_title')}</span>
+            </h4>
+            <p className="text-2xs text-ink-400">{t('appset.features_desc')}</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[
+                { key: 'dawety_max_guests', fallback: 300, label: 'appset.max_guests' },
+                { key: 'dawety_max_gallery_images', fallback: 10, label: 'appset.max_gallery' },
+              ].map(f => (
+                <div key={f.key}>
+                  <label htmlFor={`feat-${f.key}`} className="block text-2xs font-semibold text-ink-300 mb-1">{t(f.label)}</label>
+                  <input
+                    id={`feat-${f.key}`}
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={readNum(f.key, f.fallback)}
+                    onChange={e => updateField(f.key, Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                    className="input w-full min-h-[42px] rounded-xl px-3 text-sm font-semibold"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* C16: Digital Menu multi-restaurant limit */}
+        {appId === 'digital_menu' && (
+          <div className="p-4.5 rounded-xl bg-ink-950/60 border border-ink-800/80 space-y-3">
+            <h4 className="text-xs font-bold text-ink-100 flex items-center gap-2">
+              <Users className="w-4 h-4 text-brand-400" />
+              <span>{t('appset.menu_limits_title')}</span>
+            </h4>
+            <p className="text-2xs text-ink-400">{t('appset.menu_max_restaurants_desc')}</p>
+            <div className="max-w-xs">
+              <label htmlFor="feat-menu_max_restaurants_per_account" className="block text-2xs font-semibold text-ink-300 mb-1">{t('appset.menu_max_restaurants')}</label>
+              <input
+                id="feat-menu_max_restaurants_per_account"
+                type="number"
+                min={1}
+                step={1}
+                value={readNum('menu_max_restaurants_per_account', 5)}
+                onChange={e => updateField('menu_max_restaurants_per_account', Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+                className="input w-full min-h-[42px] rounded-xl px-3 text-sm font-semibold"
+              />
+            </div>
+          </div>
+        )}
 
         {/* Dedicated Per-App Payment Gateways Card */}
         <div className="p-4.5 rounded-xl bg-ink-950/60 border border-ink-800/80 space-y-4">
@@ -672,15 +672,13 @@ export function AppSettingsManager({
               </div>
               <div>
                 <h4 className="text-xs font-bold text-ink-100 flex items-center gap-2">
-                  <span>{locale === 'ar' ? `بوابات وحسابات الدفع المخصصة لتطبيق (${appNameAr})` : `${appNameEn} Dedicated Payment Gateways`}</span>
+                  <span>{t('appset.appnameen_dedicated_payment_gateways', { appNameAr, appNameEn })}</span>
                   <span className="text-3xs font-semibold px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-300 border border-brand-500/20">
-                    {locale === 'ar' ? 'مستقلة لهذا التطبيق' : 'App Specific'}
+                    {t('appset.app_specific')}
                   </span>
                 </h4>
                 <p className="text-2xs text-ink-400 mt-0.5">
-                  {locale === 'ar'
-                    ? 'يمكنك تحديد أرقام تحويل وروابط دفع خاصة بهذا التطبيق فقط أو تفعيل/إيقاف أي وسيلة دون التأثير على باقي التطبيقات.'
-                    : 'Configure dedicated transfer numbers, payment links, and toggle methods specifically for this app.'}
+                  {t('appset.configure_dedicated_transfer_numbers_payment')}
                 </p>
               </div>
             </div>
@@ -696,10 +694,10 @@ export function AppSettingsManager({
                   </div>
                   <div>
                     <span className="text-xs font-bold text-ink-100 block">
-                      {locale === 'ar' ? 'فودافون كاش (Vodafone Cash)' : 'Vodafone Cash'}
+                      {t('appset.vodafone_cash')}
                     </span>
                     <span className="text-3xs text-ink-400">
-                      {locale === 'ar' ? 'محافظ إلكترونية والتحويل الفوري' : 'Mobile Wallets'}
+                      {t('appset.mobile_wallets')}
                     </span>
                   </div>
                 </div>
@@ -716,12 +714,12 @@ export function AppSettingsManager({
                   {isVcEnabled ? (
                     <>
                       <ToggleRight className="w-4 h-4 text-success-400" />
-                      <span>{locale === 'ar' ? 'مفعلة' : 'Active'}</span>
+                      <span>{t('appset.active')}</span>
                     </>
                   ) : (
                     <>
                       <ToggleLeft className="w-4 h-4 text-ink-400" />
-                      <span>{locale === 'ar' ? 'معطلة' : 'Disabled'}</span>
+                      <span>{t('appset.disabled_2')}</span>
                     </>
                   )}
                 </button>
@@ -730,7 +728,7 @@ export function AppSettingsManager({
               <div className="space-y-3">
                 <div>
                   <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                    {locale === 'ar' ? 'رقم محفظة فودافون كاش لهذا التطبيق' : 'Dedicated Wallet Number'}
+                    {t('appset.dedicated_wallet_number')}
                   </label>
                   <div className="relative">
                     <input
@@ -738,17 +736,22 @@ export function AppSettingsManager({
                       dir="ltr"
                       value={appVcNumber}
                       onChange={e => updateField(vcKey, e.target.value)}
-                      placeholder="01019603225"
-                      className="input w-full pl-9 pr-3 min-h-[42px] rounded-xl text-xs font-mono font-bold"
+                      placeholder={globalVcNumber || '01xxxxxxxxx'}
+                      className="input w-full ps-9 pe-3 min-h-[42px] rounded-xl text-xs font-mono font-bold"
                       disabled={!isVcEnabled}
                     />
-                    <Phone className="w-4 h-4 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Phone className="w-4 h-4 text-ink-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
+                  {!appVcNumber && (
+                    <p className="text-3xs text-brand-300 mt-1">
+                      {globalVcNumber ? t('appset.using_global', { value: globalVcNumber }) : t('appset.no_number')}
+                    </p>
+                  )}
                 </div>
 
                 <div>
                   <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                    {locale === 'ar' ? 'رابط الدفع المباشر عبر فودافون كاش (Direct Vodafone Cash Link)' : 'Direct Vodafone Cash Link'}
+                    {t('appset.direct_vodafone_cash_link')}
                   </label>
                   <div className="relative">
                     <input
@@ -756,14 +759,14 @@ export function AppSettingsManager({
                       dir="ltr"
                       value={appVcLink}
                       onChange={e => updateField(vcLinkKey, e.target.value)}
-                      placeholder="http://vf.eg/vfcash?id=..."
-                      className="input w-full pl-9 pr-3 min-h-[42px] rounded-xl text-xs font-mono"
+                      placeholder={globalVcLink || 'http://vf.eg/vfcash?id=...'}
+                      className="input w-full ps-9 pe-3 min-h-[42px] rounded-xl text-xs font-mono"
                       disabled={!isVcEnabled}
                     />
-                    <Link2 className="w-4 h-4 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Link2 className="w-4 h-4 text-ink-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                   <p className="text-3xs text-ink-500 mt-1">
-                    {locale === 'ar' ? 'يفتح تطبيق فودافون كاش أو رابط الدفع المباشر للمستخدم بضغطة واحدة.' : 'Deep-links users directly into Vodafone Cash payment.'}
+                    {t('appset.deep_links_users_directly_into')}
                   </p>
                 </div>
               </div>
@@ -778,10 +781,10 @@ export function AppSettingsManager({
                   </div>
                   <div>
                     <span className="text-xs font-bold text-ink-100 block">
-                      {locale === 'ar' ? 'انستاباي (InstaPay IPN)' : 'InstaPay'}
+                      {t('appset.instapay')}
                     </span>
                     <span className="text-3xs text-ink-400">
-                      {locale === 'ar' ? 'الشبكة القومية للمدفوعات اللحظية' : 'Instant Payment Network'}
+                      {t('appset.instant_payment_network')}
                     </span>
                   </div>
                 </div>
@@ -798,12 +801,12 @@ export function AppSettingsManager({
                   {isIpEnabled ? (
                     <>
                       <ToggleRight className="w-4 h-4 text-success-400" />
-                      <span>{locale === 'ar' ? 'مفعلة' : 'Active'}</span>
+                      <span>{t('appset.active')}</span>
                     </>
                   ) : (
                     <>
                       <ToggleLeft className="w-4 h-4 text-ink-400" />
-                      <span>{locale === 'ar' ? 'معطلة' : 'Disabled'}</span>
+                      <span>{t('appset.disabled_2')}</span>
                     </>
                   )}
                 </button>
@@ -812,22 +815,25 @@ export function AppSettingsManager({
               <div className="space-y-3">
                 <div>
                   <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                    {locale === 'ar' ? 'عنوان أو رقم حساب انستاباي (IPA / Mobile)' : 'InstaPay Address / IPA'}
+                    {t('appset.instapay_address_ipa')}
                   </label>
                   <input
                     type="text"
                     dir="ltr"
                     value={appIpAddress}
                     onChange={e => updateField(ipAddrKey, e.target.value)}
-                    placeholder="username@instapay"
+                    placeholder={globalIpAddress || 'username@instapay'}
                     className="input w-full px-3.5 min-h-[42px] rounded-xl text-xs font-mono font-bold"
                     disabled={!isIpEnabled}
                   />
+                  {!appIpAddress && globalIpAddress && (
+                    <p className="text-3xs text-brand-300 mt-1">{t('appset.using_global', { value: globalIpAddress })}</p>
+                  )}
                 </div>
 
                 <div>
                   <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                    {locale === 'ar' ? 'رابط الدفع المباشر عبر انستاباي (Direct Payment Link)' : 'Direct InstaPay Link'}
+                    {t('appset.direct_instapay_link')}
                   </label>
                   <div className="relative">
                     <input
@@ -835,14 +841,14 @@ export function AppSettingsManager({
                       dir="ltr"
                       value={appIpLink}
                       onChange={e => updateField(ipLinkKey, e.target.value)}
-                      placeholder="https://ipn.eg/..."
-                      className="input w-full pl-9 pr-3 min-h-[42px] rounded-xl text-xs font-mono"
+                      placeholder={globalIpLink || 'https://ipn.eg/...'}
+                      className="input w-full ps-9 pe-3 min-h-[42px] rounded-xl text-xs font-mono"
                       disabled={!isIpEnabled}
                     />
-                    <Link2 className="w-4 h-4 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Link2 className="w-4 h-4 text-ink-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                   <p className="text-3xs text-ink-500 mt-1">
-                    {locale === 'ar' ? 'يفتح تطبيق انستاباي للمستخدم مباشرة لإتمام التحويل بضغطة واحدة.' : 'Deep-links users directly into the InstaPay app.'}
+                    {t('appset.deep_links_users_directly_into_2')}
                   </p>
                 </div>
               </div>
@@ -860,12 +866,10 @@ export function AppSettingsManager({
             </div>
             <div>
               <h3 className="text-sm font-bold text-ink-100">
-                {locale === 'ar' ? 'التحكم في الإصدارات والتحديث الإجباري (App Version Control)' : 'App Version Control'}
+                {t('appset.app_version_control')}
               </h3>
               <p className="text-2xs text-ink-400 mt-0.5">
-                {locale === 'ar'
-                  ? 'إدارة التحديث الإجباري، إيقاف إشعار التحديث، وتحديد أقل إصدار مسموح به.'
-                  : 'Manage force updates, stop updates, and set minimum required versions.'}
+                {t('appset.manage_force_updates_stop_updates')}
               </p>
             </div>
           </div>
@@ -874,15 +878,15 @@ export function AppSettingsManager({
           <div className="flex items-center gap-2">
             {isForceUpdate ? (
               <span className="text-2xs font-bold px-3 py-1 rounded-full bg-danger-500/20 text-danger-300 border border-danger-500/30 flex items-center gap-1.5 shadow-sm">
-                <AlertTriangle className="w-3.5 h-3.5 text-danger-400" /> {locale === 'ar' ? 'تحديث إجباري نشط 🔴' : 'Forced Update Active'}
+                <AlertTriangle className="w-3.5 h-3.5 text-danger-400" /> {t('appset.forced_update_active')}
               </span>
             ) : hasUpdatePending ? (
               <span className="text-2xs font-bold px-3 py-1 rounded-full bg-warning-500/20 text-warning-300 border border-warning-500/30 flex items-center gap-1.5 shadow-sm">
-                <Tag className="w-3.5 h-3.5 text-warning-400" /> {locale === 'ar' ? 'تحديث اختياري متوفر' : 'Optional Update Available'}
+                <Tag className="w-3.5 h-3.5 text-warning-400" /> {t('appset.optional_update_available')}
               </span>
             ) : (
               <span className="text-2xs font-bold px-3 py-1 rounded-full bg-success-500/15 text-success-400 border border-success-500/30 flex items-center gap-1.5 shadow-sm">
-                <CheckCircle2 className="w-3.5 h-3.5 text-success-400" /> {locale === 'ar' ? 'التطبيق مستقر (لا يوجد إشعار تحديث)' : 'Up to Date'}
+                <CheckCircle2 className="w-3.5 h-3.5 text-success-400" /> {t('appset.up_to_date')}
               </span>
             )}
           </div>
@@ -891,25 +895,25 @@ export function AppSettingsManager({
         {/* Quick Action Buttons for Update Control */}
         <div className="flex flex-wrap items-center gap-2.5 p-3.5 rounded-2xl bg-ink-950/60 border border-ink-800/80">
           <span className="text-2xs font-bold text-ink-400 uppercase tracking-wider">
-            {locale === 'ar' ? 'إجراءات سريعة:' : 'Quick Actions:'}
+            {t('appset.quick_actions')}
           </span>
           <button
             type="button"
             onClick={handleStopUpdates}
             className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold bg-ink-850 hover:bg-ink-800 text-ink-200 border border-ink-700/80 hover:border-ink-600 transition-all flex items-center gap-2 active:scale-95 cursor-pointer shadow-sm"
-            title="مساواة أقل إصدار بأحدث إصدار وإلغاء الإجبار لإيقاف أي إزعاج للمستخدمين"
+            title={t('appset.stop_updates_hint')}
           >
             <Check className="w-4 h-4 text-success-400" />
-            <span>{locale === 'ar' ? 'إيقاف / كتم إشعار التحديث للجميع' : 'Stop Update Prompt'}</span>
+            <span>{t('appset.stop_update_prompt')}</span>
           </button>
           <button
             type="button"
             onClick={handleEnforceForceUpdate}
             className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold bg-danger-950/40 hover:bg-danger-900/50 text-danger-300 border border-danger-500/30 hover:border-danger-500/50 transition-all flex items-center gap-2 active:scale-95 cursor-pointer shadow-sm"
-            title="تفعيل التحديث الإجباري فوراً لمنع تشغيل الإصدارات القديمة"
+            title={t('appset.force_update_hint')}
           >
             <AlertTriangle className="w-4 h-4 text-danger-400" />
-            <span>{locale === 'ar' ? 'فرض التحديث الإجباري الفوري' : 'Enforce Force Update'}</span>
+            <span>{t('appset.enforce_force_update')}</span>
           </button>
         </div>
 
@@ -917,39 +921,39 @@ export function AppSettingsManager({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="p-4 rounded-2xl bg-ink-950/40 border border-ink-800/60 space-y-2">
             <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300">
-              {locale === 'ar' ? 'أحدث إصدار مرفوع على المتجر (Latest Version)' : 'Latest Version (Store)'}
+              {t('appset.latest_version_store')}
             </label>
             <div className="relative">
-              <Tag className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400 pointer-events-none" />
+              <Tag className="absolute start-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400 pointer-events-none" />
               <input
                 type="text"
                 placeholder="1.0.0"
                 value={latestVersion}
                 onChange={e => updateField(latestKey, e.target.value)}
-                className="input w-full min-h-[42px] rounded-xl pl-10 pr-3.5 text-xs font-mono font-bold tracking-wider"
+                className="input w-full min-h-[42px] rounded-xl ps-10 pe-3.5 text-xs font-mono font-bold tracking-wider"
               />
             </div>
             <p className="text-3xs text-ink-500">
-              {locale === 'ar' ? 'رقم الإصدار الأحدث المتوفر للتنزيل.' : 'Highest version published.'}
+              {t('appset.highest_version_published')}
             </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-ink-950/40 border border-ink-800/60 space-y-2">
             <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300">
-              {locale === 'ar' ? 'أقل إصدار مسموح بتشغيله (Min Supported Version)' : 'Min Supported Version'}
+              {t('appset.min_supported_version')}
             </label>
             <div className="relative">
-              <AlertTriangle className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400 pointer-events-none" />
+              <AlertTriangle className="absolute start-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400 pointer-events-none" />
               <input
                 type="text"
                 placeholder="1.0.0"
                 value={minVersion}
                 onChange={e => updateField(minKey, e.target.value)}
-                className="input w-full min-h-[42px] rounded-xl pl-10 pr-3.5 text-xs font-mono font-bold tracking-wider"
+                className="input w-full min-h-[42px] rounded-xl ps-10 pe-3.5 text-xs font-mono font-bold tracking-wider"
               />
             </div>
             <p className="text-3xs text-ink-500">
-              {locale === 'ar' ? 'أي مستخدم يمتلك إصداراً أقل من هذا الرقم سيُطلب منه التحديث.' : 'Users below this will be asked to update.'}
+              {t('appset.users_below_this_will_be')}
             </p>
           </div>
         </div>
@@ -961,25 +965,25 @@ export function AppSettingsManager({
           <div>
             <div className="flex items-center gap-2.5">
               <h4 className="text-xs font-bold text-ink-100">
-                {locale === 'ar' ? 'تفعيل التحديث الإجباري (Force Update)' : 'Force Update'}
+                {t('appset.force_update')}
               </h4>
               <span className={`text-3xs font-bold px-2.5 py-0.5 rounded-full ${
                 isForceUpdate ? 'bg-danger-500/20 text-danger-300 border border-danger-500/30' : 'bg-ink-800 text-ink-400'
               }`}>
-                {isForceUpdate ? (locale === 'ar' ? 'إجباري (ممنوع التخطي)' : 'Mandatory') : (locale === 'ar' ? 'اختياري (يمكن التخطي)' : 'Optional')}
+                {isForceUpdate ? (t('appset.mandatory')) : (t('appset.optional'))}
               </span>
             </div>
             <p className="text-2xs text-ink-400 mt-1 max-w-xl">
               {isForceUpdate
-                ? (locale === 'ar' ? '🔴 لا يستطيع المستخدم الدخول أو استخدام التطبيق حتى ينتهي من تحديثه.' : 'Users cannot dismiss the update screen.')
-                : (locale === 'ar' ? 'المستخدم يستطيع إغلاق شاشة التحديث ومتابعة استخدام التطبيق بشكل طبيعي.' : 'Users can dismiss the dialog and continue using the app.')}
+                ? (t('appset.users_cannot_dismiss_the_update'))
+                : (t('appset.users_can_dismiss_the_dialog'))}
             </p>
           </div>
 
           <button
             type="button"
             onClick={() => handleToggle(forceKey)}
-            aria-label={locale === 'ar' ? 'تبديل التحديث الإجباري' : 'Toggle Force Update'}
+            aria-label={t('appset.toggle_force_update')}
             className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all duration-200 active:scale-95 cursor-pointer shrink-0 ${
               isForceUpdate
                 ? 'bg-danger-500/20 hover:bg-danger-500/30 text-danger-200 border border-danger-500/40 shadow-sm'
@@ -987,7 +991,7 @@ export function AppSettingsManager({
             }`}
           >
             {isForceUpdate ? <ToggleRight className="w-5 h-5 text-danger-400" /> : <ToggleLeft className="w-5 h-5 text-ink-400" />}
-            <span>{isForceUpdate ? (locale === 'ar' ? 'إجباري مفعل' : 'Forced Active') : (locale === 'ar' ? 'تحديث اختياري' : 'Optional Update')}</span>
+            <span>{isForceUpdate ? (t('appset.forced_active')) : (t('appset.optional_update'))}</span>
           </button>
         </div>
 
@@ -995,7 +999,7 @@ export function AppSettingsManager({
         <div className="space-y-4 pt-1">
           <div>
             <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
-              {locale === 'ar' ? 'عنوان رسالة التحديث في الموبايل' : 'Update Dialog Title (Arabic)'}
+              {t('appset.update_dialog_title_arabic')}
             </label>
             <input
               type="text"
@@ -1009,7 +1013,7 @@ export function AppSettingsManager({
 
           <div>
             <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
-              {locale === 'ar' ? 'نص وتفاصيل رسالة التحديث (عربي)' : 'Update Dialog Message (Arabic)'}
+              {t('appset.update_dialog_message_arabic')}
             </label>
             <textarea
               value={updateMsgAr}
@@ -1031,12 +1035,10 @@ export function AppSettingsManager({
           </div>
           <div>
             <h3 className="text-sm font-bold text-ink-100">
-              {locale === 'ar' ? 'روابط المتاجر (Store Links & Downloads)' : 'Store Download Links'}
+              {t('appset.store_download_links')}
             </h3>
             <p className="text-2xs text-ink-400 mt-0.5">
-              {locale === 'ar'
-                ? 'الروابط التي يتم توجيه المستخدم إليها عند الضغط على زر "تحديث الآن" أو التحميل.'
-                : 'Target URLs when users tap "Update Now" or download buttons.'}
+              {t('appset.target_urls_when_users_tap')}
             </p>
           </div>
         </div>
@@ -1056,7 +1058,7 @@ export function AppSettingsManager({
                   rel="noopener noreferrer"
                   className="min-h-[32px] px-2.5 py-1 rounded-lg text-3xs font-semibold text-brand-400 hover:text-brand-300 hover:bg-brand-500/10 flex items-center gap-1 transition-all active:scale-95"
                 >
-                  <span>{locale === 'ar' ? 'فتح الرابط' : 'Open'}</span>
+                  <span>{t('appset.open')}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
@@ -1066,7 +1068,7 @@ export function AppSettingsManager({
               dir="ltr"
               placeholder="https://play.google.com/store/apps/details?id=..."
               value={playStoreUrl}
-              onChange={e => updateField(playKey, e.target.value)}
+              onChange={e => updateField(playKey, e.target.value, storeAliases(playKey, e.target.value))}
               className="input w-full min-h-[42px] rounded-xl px-3.5 text-xs font-mono font-medium"
             />
           </div>
@@ -1085,7 +1087,7 @@ export function AppSettingsManager({
                   rel="noopener noreferrer"
                   className="min-h-[32px] px-2.5 py-1 rounded-lg text-3xs font-semibold text-brand-400 hover:text-brand-300 hover:bg-brand-500/10 flex items-center gap-1 transition-all active:scale-95"
                 >
-                  <span>{locale === 'ar' ? 'فتح الرابط' : 'Open'}</span>
+                  <span>{t('appset.open')}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
@@ -1095,7 +1097,7 @@ export function AppSettingsManager({
               dir="ltr"
               placeholder="https://apps.apple.com/app/..."
               value={appStoreUrl}
-              onChange={e => updateField(iosKey, e.target.value)}
+              onChange={e => updateField(iosKey, e.target.value, storeAliases(iosKey, e.target.value))}
               className="input w-full min-h-[42px] rounded-xl px-3.5 text-xs font-mono font-medium"
             />
           </div>
@@ -1111,15 +1113,13 @@ export function AppSettingsManager({
             </div>
             <div>
               <h3 className="text-sm font-bold text-ink-100 flex items-center gap-2">
-                <span>{locale === 'ar' ? `إرسال إشعار فوري لمستخدمي ${appNameAr}` : `Broadcast Push Notification to ${appNameEn}`}</span>
+                <span>{t('appset.broadcast_push_notification_to_appnameen', { appNameAr, appNameEn })}</span>
                 <span className="text-3xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
                   FCM Push & In-App
                 </span>
               </h3>
               <p className="text-2xs text-ink-400 mt-0.5">
-                {locale === 'ar'
-                  ? 'إرسال تنبيه وتحديث فوري يظهر على شاشات هواتف المستخدمين كإشعار Push من التطبيق مباشرة وعبر مركز التنبيهات.'
-                  : 'Broadcast instant push alerts that reach mobile users directly on their lockscreens and inside the app.'}
+                {t('appset.broadcast_instant_push_alerts_that')}
               </p>
             </div>
           </div>
@@ -1128,33 +1128,33 @@ export function AppSettingsManager({
         {/* Quick Pre-fill Template Pills */}
         <div>
           <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-2.5">
-            {locale === 'ar' ? 'قوالب إشعارات سريعة جاهزة بضغطة واحدة:' : 'Quick Pre-fill Templates:'}
+            {t('appset.quick_pre_fill_templates')}
           </label>
           <div className="flex flex-wrap items-center gap-2">
             {[
               {
-                label: '🚀 تحديث جديد',
+                label: t('appset.tmpl_update'),
                 titleAr: 'تحديث جديد متوفر الآن! 🚀',
                 bodyAr: `قم بتحديث تطبيق ${appNameAr} الآن للاستمتاع بأحدث الميزات الحصرية وسرعة الأداء الفائقة.`,
                 titleEn: 'New Update Available Now! 🚀',
                 bodyEn: `Update ${appNameEn || appNameAr} now to enjoy the latest exclusive features and lightning-fast performance.`,
               },
               {
-                label: '🎉 عرض ترويجي وخصم',
+                label: t('appset.tmpl_offer'),
                 titleAr: 'عرض حصري لفترة محدودة! 🎁',
                 bodyAr: `استمتع بخصم خاص وحصري على باقات الاشتراك في ${appNameAr}. افتح التطبيق الآن للاستفادة من العرض!`,
                 titleEn: 'Exclusive Limited-Time Offer! 🎁',
                 bodyEn: `Enjoy a special exclusive discount on subscription plans in ${appNameEn || appNameAr}. Open the app now to claim your offer!`,
               },
               {
-                label: '💡 نصيحة احترافية',
+                label: t('appset.tmpl_tip'),
                 titleAr: 'نصيحة مهمة لزيادة نجاحك 💡',
                 bodyAr: `اكتشف كيف يمكنك مضاعفة نتائجك ومشاركاتك بخطوات بسيطة وفعالة عبر ${appNameAr}.`,
                 titleEn: 'Pro Tip to Boost Your Success 💡',
                 bodyEn: `Discover how to maximize your results and reach with simple, effective steps in ${appNameEn || appNameAr}.`,
               },
               {
-                label: '⚠️ تنبيه صيانة مجدولة',
+                label: t('appset.tmpl_maintenance'),
                 titleAr: 'تنبيه صيانة وتحسينات أمنية ⚠️',
                 bodyAr: 'نقوم حالياً ببعض التحسينات الدورية السريعة لضمان أفضل استقرار وسرعة فائقة لخدمتك.',
                 titleEn: 'Scheduled Maintenance & Upgrades ⚠️',
@@ -1186,7 +1186,7 @@ export function AppSettingsManager({
               <div className="flex items-center justify-between pb-2.5 border-b border-ink-800/80">
                 <span className="flex items-center gap-2 text-xs font-bold text-ink-200">
                   <span className="text-sm">🇸🇦</span>
-                  <span>{locale === 'ar' ? 'النسخة العربية (للمستخدمين العرب)' : 'Arabic Version (For Arabic Users)'}</span>
+                  <span>{t('appset.arabic_version_for_arabic_users')}</span>
                 </span>
                 <span className="text-3xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-bold">
                   RTL Target
@@ -1195,7 +1195,7 @@ export function AppSettingsManager({
 
               <div>
                 <label className="block text-2xs font-semibold text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'عنوان الإشعار (عربي)' : 'Arabic Title'} <span className="text-rose-400">*</span>
+                  {t('appset.arabic_title')} <span className="text-rose-400">*</span>
                 </label>
                 <input
                   type="text"
@@ -1209,7 +1209,7 @@ export function AppSettingsManager({
 
               <div>
                 <label className="block text-2xs font-semibold text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'نص ورسالة الإشعار (عربي)' : 'Arabic Body'} <span className="text-rose-400">*</span>
+                  {t('appset.arabic_body')} <span className="text-rose-400">*</span>
                 </label>
                 <textarea
                   dir="rtl"
@@ -1226,7 +1226,7 @@ export function AppSettingsManager({
               <div className="flex items-center justify-between pb-2.5 border-b border-ink-800/80">
                 <span className="flex items-center gap-2 text-xs font-bold text-ink-200">
                   <span className="text-sm">🇬🇧</span>
-                  <span>{locale === 'ar' ? 'النسخة الإنجليزية (للمستخدمين الأجانب)' : 'English Version (For English Users)'}</span>
+                  <span>{t('appset.english_version_for_english_users')}</span>
                 </span>
                 <span className="text-3xs px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30 font-bold">
                   LTR Target
@@ -1235,7 +1235,7 @@ export function AppSettingsManager({
 
               <div>
                 <label className="block text-2xs font-semibold text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'عنوان الإشعار (إنجليزي)' : 'English Title'}
+                  {t('appset.english_title')}
                 </label>
                 <input
                   type="text"
@@ -1249,7 +1249,7 @@ export function AppSettingsManager({
 
               <div>
                 <label className="block text-2xs font-semibold text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'نص ورسالة الإشعار (إنجليزي)' : 'English Body'}
+                  {t('appset.english_body')}
                 </label>
                 <textarea
                   dir="ltr"
@@ -1264,27 +1264,27 @@ export function AppSettingsManager({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block text-2xs font-semibold text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'الجمهور المستهدف' : 'Target Audience'}
+                  {t('appset.target_audience')}
                 </label>
                 <select
                   value={notifTarget}
-                  onChange={e => setNotifTarget(e.target.value as any)}
+                  onChange={e => setNotifTarget(e.target.value as 'all' | 'subscribers' | 'free')}
                   className="input w-full min-h-[42px] rounded-xl px-3.5 text-xs font-medium cursor-pointer"
                 >
-                  <option value="all">{locale === 'ar' ? '📢 كافة مستخدمي التطبيق (الجميع)' : 'All App Users (Broadcast)'}</option>
-                  <option value="subscribers">{locale === 'ar' ? '💎 المشتركين النشطين فقط' : 'Active Subscribers Only'}</option>
-                  <option value="free">{locale === 'ar' ? '🎁 المستخدمين المجانيين فقط' : 'Free Tier Users Only'}</option>
+                  <option value="all">{t('appset.all_app_users_broadcast')}</option>
+                  <option value="subscribers">{t('appset.active_subscribers_only')}</option>
+                  <option value="free">{t('appset.free_tier_users_only')}</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-2xs font-semibold text-ink-300 mb-1.5">
-                  {locale === 'ar' ? 'رابط مباشر عند النقر (اختياري)' : 'Deep Link URL (Optional)'}
+                  {t('appset.deep_link_url_optional')}
                 </label>
                 <input
                   type="text"
                   dir="ltr"
-                  placeholder="app://offers أو https://..."
+                  placeholder="app://offers | https://..."
                   value={notifDeepLink}
                   onChange={e => setNotifDeepLink(e.target.value)}
                   className="input w-full min-h-[42px] rounded-xl px-3.5 text-xs font-mono"
@@ -1301,12 +1301,12 @@ export function AppSettingsManager({
               {sendingNotif ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{locale === 'ar' ? 'جاري بث الإشعار ثنائي اللغة...' : 'Broadcasting bilingual notification...'}</span>
+                  <span>{t('appset.broadcasting_bilingual_notification')}</span>
                 </>
               ) : (
                 <>
                   <Send className="w-4 h-4" />
-                  <span>{locale === 'ar' ? `إرسال الإشعار ثنائي اللغة فوراً لمستخدمي ${appNameAr}` : `Broadcast Bilingual Notification to ${appNameEn}`}</span>
+                  <span>{t('appset.broadcast_bilingual_notification_to_appnameen', { appNameAr, appNameEn })}</span>
                 </>
               )}
             </button>
@@ -1318,7 +1318,7 @@ export function AppSettingsManager({
               <div className="flex items-center justify-between pb-3.5 border-b border-ink-800/80 mb-4">
                 <span className="flex items-center gap-1.5 text-amber-400 font-bold text-2xs">
                   <Smartphone className="w-4 h-4" />
-                  <span>{locale === 'ar' ? 'معاينة شاشة الهاتف' : 'Phone Lockscreen Preview'}</span>
+                  <span>{t('appset.phone_lockscreen_preview')}</span>
                 </span>
                 
                 {/* Preview Language Toggle */}
@@ -1360,7 +1360,7 @@ export function AppSettingsManager({
                   </span>
                 </div>
 
-                <div className={`space-y-1 ${previewLang === 'ar' ? 'text-right' : 'text-left'}`} dir={previewLang === 'ar' ? 'rtl' : 'ltr'}>
+                <div className="space-y-1 text-start" dir={previewLang === 'ar' ? 'rtl' : 'ltr'}>
                   <p className="text-xs font-bold text-white line-clamp-1">
                     {previewLang === 'ar'
                       ? (notifTitleAr.trim() || notifTitleEn.trim() || 'عنوان الإشعار بالعربية يظهر هنا')
@@ -1376,12 +1376,18 @@ export function AppSettingsManager({
             </div>
 
             <p className="text-3xs text-ink-500 text-center mt-4">
-              {locale === 'ar'
-                ? 'يتم توجيه النص العربي تلقائياً للأجهزة العربية، والنص الإنجليزي للأجهزة الإنجليزية.'
-                : 'Arabic users receive Arabic copy; English users receive English copy automatically.'}
+              {t('appset.arabic_users_receive_arabic_copy')}
             </p>
           </div>
         </div>
+
+        {historyError && (
+          <p role="alert" className="text-2xs text-danger-300 flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>{historyError}</span>
+            <button type="button" onClick={loadNotificationHistory} className="underline ms-1">{t('state.try_again')}</button>
+          </p>
+        )}
 
         {/* Recent Notification Dispatch History */}
         {notifHistory.length > 0 && (
@@ -1389,30 +1395,30 @@ export function AppSettingsManager({
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-bold text-ink-200 flex items-center gap-1.5">
                 <History className="w-4 h-4 text-ink-400" />
-                <span>{locale === 'ar' ? 'سجل الإشعارات المرسلة مؤخراً للتطبيق:' : 'Recent Dispatched Notifications:'}</span>
+                <span>{t('appset.recent_dispatched_notifications')}</span>
               </h4>
               <span className="text-3xs font-mono text-ink-400 font-bold">
-                {notifHistory.length} {locale === 'ar' ? 'إشعار مرسل' : 'sent'}
+                {notifHistory.length} {t('appset.sent')}
               </span>
             </div>
 
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-              {notifHistory.map((item: any, idx: number) => (
+            <div className="space-y-2 max-h-48 overflow-y-auto pe-1">
+              {notifHistory.map((item, idx) => (
                 <div
                   key={item.id || idx}
                   className="p-3 rounded-xl bg-ink-950/60 border border-ink-800/80 flex items-center justify-between text-xs hover:border-ink-700 transition-all"
                 >
-                  <div className="space-y-0.5 min-w-0 flex-1 pr-3">
+                  <div className="space-y-0.5 min-w-0 flex-1 pe-3">
                     <p className="font-bold text-ink-100 truncate">{item.title}</p>
                     <p className="text-2xs text-ink-400 truncate">{item.body}</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 text-3xs">
                     <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" />
-                      <span>{locale === 'ar' ? 'تم الإرسال' : 'Delivered'}</span>
+                      <span>{t('appset.delivered')}</span>
                     </span>
                     <span className="text-ink-500 font-mono">
-                      {item.sent_at ? new Date(item.sent_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                      {item.sent_at ? new Date(item.sent_at).toLocaleString(locale === 'ar' ? 'ar-EG' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
                     </span>
                   </div>
                 </div>
@@ -1428,13 +1434,13 @@ export function AppSettingsManager({
           {autoSaveStatus === 'saving' && (
             <span className="flex items-center gap-1.5 text-xs text-brand-400 animate-pulse font-medium">
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{locale === 'ar' ? 'جاري الحفظ الفوري والتطبيق على السيرفر...' : 'Saving to server...'}</span>
+              <span>{t('appset.saving_to_server')}</span>
             </span>
           )}
           {autoSaveStatus === 'saved' && (
             <span className="flex items-center gap-1.5 text-xs text-success-400 font-medium">
               <CheckCircle2 className="w-4 h-4" />
-              <span>{locale === 'ar' ? 'جميع الإعدادات محدثة ومتزامنة بنجاح ✓' : 'All settings synced ✓'}</span>
+              <span>{t('appset.all_settings_synced')}</span>
             </span>
           )}
         </div>
@@ -1444,7 +1450,7 @@ export function AppSettingsManager({
           className="btn-primary min-h-[44px] px-6 py-2.5 rounded-xl font-bold active:scale-95 transition-all shadow-md cursor-pointer flex items-center gap-2"
         >
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          <span>{saving ? t('common.saving') : (locale === 'ar' ? 'حفظ كافة إعدادات التطبيق' : 'Save App Settings')}</span>
+          <span>{saving ? t('common.saving') : (t('appset.save_app_settings'))}</span>
         </button>
       </div>
     </div>

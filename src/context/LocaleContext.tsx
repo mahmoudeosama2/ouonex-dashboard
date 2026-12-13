@@ -1,10 +1,11 @@
-import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
+import { EXTRA_DICTS, type Dict } from '@/i18n';
 
 export type Locale = 'en' | 'ar';
 
 const STORAGE_KEY = 'ouonex-dashboard-locale';
 
-const DICT: Record<string, { en: string; ar: string }> = {
+const BASE_DICT: Record<string, { en: string; ar: string }> = {
   // ── Navigation ──
   'nav.overview': { en: 'Overview', ar: 'نظرة عامة' },
   'nav.analytics': { en: 'Live Analytics', ar: 'التحليلات الحية' },
@@ -511,6 +512,9 @@ const DICT: Record<string, { en: string; ar: string }> = {
   'users.total_app_users': { en: 'Total {app} Users', ar: 'إجمالي مستخدمي {app}' },
 };
 
+// Feature dictionaries live in src/i18n/*.ts and are merged here (later keys win).
+const DICT: Dict = Object.assign({}, BASE_DICT, ...EXTRA_DICTS);
+
 interface LocaleCtx {
   locale: Locale;
   setLocale: (l: Locale) => void;
@@ -543,14 +547,15 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     }
   }, [locale]);
 
-  const setLocale = (l: Locale) => {
+  const setLocale = useCallback((l: Locale) => {
     localStorage.setItem(STORAGE_KEY, l);
     setLocaleState(l);
-  };
+  }, []);
 
-  const toggle = () => setLocale(locale === 'en' ? 'ar' : 'en');
+  const toggle = useCallback(() => setLocale(locale === 'en' ? 'ar' : 'en'), [locale, setLocale]);
 
-  const t = (key: string, params?: Record<string, string | number>): string => {
+  // Stable per locale so `t` can be used in hook dependency arrays.
+  const t = useCallback((key: string, params?: Record<string, string | number>): string => {
     const entry = DICT[key];
     let text = entry ? entry[locale] : key;
     if (params) {
@@ -559,9 +564,9 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       });
     }
     return text;
-  };
+  }, [locale]);
 
-  const v: LocaleCtx = { locale, setLocale, toggle, t, isRTL: locale === 'ar' };
+  const v: LocaleCtx = useMemo(() => ({ locale, setLocale, toggle, t, isRTL: locale === 'ar' }), [locale, setLocale, toggle, t]);
   return <Ctx.Provider value={v}>{children}</Ctx.Provider>;
 }
 

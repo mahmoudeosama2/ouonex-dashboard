@@ -37,16 +37,21 @@ interface Props<T> {
   onSearch?: (query: string) => void;
   searchPlaceholder?: string;
   headerAction?: ReactNode;
+  /**
+   * When true the search box only reports the query via onSearch and rows are NOT
+   * filtered locally (the parent fetches matching rows from the server, DASH-04).
+   */
+  serverSearch?: boolean;
 }
 
 export function DataTable<T extends { id: string }>({
-  columns, rows, loading, emptyTitle = 'No results', emptyMessage = 'Try adjusting your filters or search.',
+  columns, rows, loading, emptyTitle, emptyMessage,
   onRowClick, rowActions, page = 1, perPage = 10, total = 0, onPageChange,
   sortKey, sortDir, onSort,
   selectedIds, onSelectRow, onSelectAll,
-  searchable = true, searchQuery, onSearch, searchPlaceholder, headerAction,
+  searchable = true, searchQuery, onSearch, searchPlaceholder, headerAction, serverSearch = false,
 }: Props<T>) {
-  const { locale } = useLocale();
+  const { t } = useLocale();
   const [internalSearch, setInternalSearch] = useState('');
   const activeSearch = searchQuery !== undefined ? searchQuery : internalSearch;
   const [localSort, setLocalSort] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(null);
@@ -54,7 +59,7 @@ export function DataTable<T extends { id: string }>({
   // Client-side instant filter across all columns and object properties
   const filteredRows = useMemo(() => {
     const q = activeSearch.trim().toLowerCase();
-    if (!q) return rows;
+    if (!q || serverSearch) return rows;
 
     return rows.filter(row => {
       // 1. Check direct properties of row
@@ -79,13 +84,15 @@ export function DataTable<T extends { id: string }>({
             if (sv !== undefined && sv !== null && String(sv).toLowerCase().includes(q)) {
               return true;
             }
-          } catch (_) {}
+          } catch {
+            // sortValue may throw on partial rows; ignore for search purposes
+          }
         }
       }
 
       return false;
     });
-  }, [rows, activeSearch, columns]);
+  }, [rows, activeSearch, columns, serverSearch]);
 
   const effectiveSort = sortKey ? { key: sortKey, dir: sortDir ?? 'asc' } : localSort;
   const sorted = effectiveSort ? [...filteredRows].sort((a, b) => {
@@ -105,7 +112,8 @@ export function DataTable<T extends { id: string }>({
     });
   };
 
-  const effectiveTotal = activeSearch.trim() ? filteredRows.length : total;
+  const localFiltering = !!activeSearch.trim() && !serverSearch;
+  const effectiveTotal = localFiltering ? filteredRows.length : total;
   const totalPages = Math.ceil(effectiveTotal / perPage) || 1;
 
   return (
@@ -113,7 +121,7 @@ export function DataTable<T extends { id: string }>({
       {searchable && (
         <div className="p-3.5 border-b border-ink-800/80 bg-ink-900/30 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-md">
-            <Search className={`absolute ${locale === 'ar' ? 'right-3' : 'left-3'} top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500`} />
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" aria-hidden="true" />
             <input
               type="text"
               value={activeSearch}
@@ -122,8 +130,9 @@ export function DataTable<T extends { id: string }>({
                 setInternalSearch(val);
                 onSearch?.(val);
               }}
-              placeholder={searchPlaceholder || (locale === 'ar' ? 'بحث سريع في بيانات الجدول...' : 'Search in table...')}
-              className={`input w-full ${locale === 'ar' ? 'pr-9 pl-8' : 'pl-9 pr-8'} py-1.5 text-xs bg-ink-950/60 border-ink-800 focus:border-brand-500`}
+              placeholder={searchPlaceholder || t(serverSearch ? 'table.search_server' : 'table.search_local')}
+              aria-label={searchPlaceholder || t(serverSearch ? 'table.search_server' : 'table.search_local')}
+              className="input w-full ps-9 pe-8 py-1.5 text-xs bg-ink-950/60 border-ink-800 focus:border-brand-500"
             />
             {activeSearch && (
               <button
@@ -132,8 +141,9 @@ export function DataTable<T extends { id: string }>({
                   setInternalSearch('');
                   onSearch?.('');
                 }}
-                className={`absolute ${locale === 'ar' ? 'left-2.5' : 'right-2.5'} top-1/2 -translate-y-1/2 p-0.5 rounded-full hover:bg-ink-800 text-ink-400 hover:text-ink-200 transition-colors`}
-                title={locale === 'ar' ? 'مسح البحث' : 'Clear search'}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full hover:bg-ink-800 text-ink-400 hover:text-ink-200 transition-colors"
+                title={t('table.clear_search')}
+                aria-label={t('table.clear_search')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -141,9 +151,9 @@ export function DataTable<T extends { id: string }>({
           </div>
 
           <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-            {activeSearch.trim() && (
+            {localFiltering && (
               <span className="text-2xs font-medium px-2.5 py-1 rounded-full bg-brand-500/10 text-brand-300 border border-brand-500/20">
-                {locale === 'ar' ? `${filteredRows.length} من أصل ${rows.length} نتيجة` : `${filteredRows.length} of ${rows.length} matches`}
+                {t('table.matches', { count: filteredRows.length, total: rows.length })}
               </span>
             )}
             {headerAction}
@@ -160,6 +170,7 @@ export function DataTable<T extends { id: string }>({
                     type="checkbox"
                     checked={rows.length > 0 && selectedIds.length === rows.length}
                     onChange={onSelectAll}
+                    aria-label={t('table.select_all')}
                     className="rounded border-ink-700 bg-ink-950 text-brand-600 focus:ring-brand-500 cursor-pointer"
                   />
                 </th>
@@ -209,14 +220,14 @@ export function DataTable<T extends { id: string }>({
                 <td colSpan={columns.length + (rowActions ? 1 : 0) + (selectedIds ? 1 : 0)} className="p-0">
                   <EmptyState
                     icon={<Inbox className="w-5 h-5" />}
-                    title={activeSearch ? (locale === 'ar' ? 'لم يتم العثور على نتائج' : 'No matching results') : emptyTitle}
-                    message={activeSearch ? (locale === 'ar' ? `لا توجد بيانات تطابق: "${activeSearch}"` : `No records match "${activeSearch}"`) : emptyMessage}
+                    title={activeSearch ? t('table.no_matches') : (emptyTitle ?? t('table.no_results'))}
+                    message={activeSearch ? t('table.no_matches_for', { q: activeSearch }) : (emptyMessage ?? t('table.adjust_filters'))}
                     action={activeSearch ? (
                       <button
                         onClick={() => { setInternalSearch(''); onSearch?.(''); }}
                         className="btn-ghost text-xs text-brand-400 hover:text-brand-300 mt-2"
                       >
-                        {locale === 'ar' ? 'إعادة تعيين البحث' : 'Reset search'}
+                        {t('table.reset_search')}
                       </button>
                     ) : undefined}
                   />
@@ -239,6 +250,7 @@ export function DataTable<T extends { id: string }>({
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => onSelectRow(row.id)}
+                          aria-label={t('table.select_row')}
                           className="rounded border-ink-700 bg-ink-950 text-brand-600 focus:ring-brand-500 cursor-pointer"
                         />
                       </td>
@@ -266,26 +278,30 @@ export function DataTable<T extends { id: string }>({
           </tbody>
         </table>
       </div>
-      {total > perPage && onPageChange && (
+      {!localFiltering && total > perPage && onPageChange && (
         <div className="flex items-center justify-between px-4 py-3 border-t border-ink-800">
-          <p className="text-xs text-ink-400">
-            Showing <span className="text-ink-200 font-medium">{(page - 1) * perPage + 1}-{Math.min(page * perPage, total)}</span> of <span className="text-ink-200 font-medium">{total.toLocaleString('en-US')}</span>
+          <p className="text-xs text-ink-400 tabular-nums">
+            {t('table.showing', { from: (page - 1) * perPage + 1, to: Math.min(page * perPage, total), total: total.toLocaleString('en-US') })}
           </p>
           <div className="flex items-center gap-1">
             <button
               onClick={() => onPageChange(page - 1)}
               disabled={page <= 1}
               className="btn-ghost p-1.5 disabled:opacity-30"
+              aria-label={t('table.prev')}
+              title={t('table.prev')}
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
             </button>
-            <span className="text-xs text-ink-300 px-2">Page {page} of {totalPages}</span>
+            <span className="text-xs text-ink-300 px-2 tabular-nums">{t('table.page_of', { page, pages: totalPages })}</span>
             <button
               onClick={() => onPageChange(page + 1)}
               disabled={page >= totalPages}
               className="btn-ghost p-1.5 disabled:opacity-30"
+              aria-label={t('table.next')}
+              title={t('table.next')}
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4 rtl:rotate-180" />
             </button>
           </div>
         </div>

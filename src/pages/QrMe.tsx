@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
-  QrCode, Sparkles, Download, Eye, Zap, ShieldCheck,
-  RefreshCw, BarChart2, Layers, AlertCircle, Palette, UserCheck, Users, Settings, Search, X
+  QrCode, Sparkles, Eye, Zap,
+  RefreshCw, BarChart2, Layers, Users, Settings, Search, X, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { PageHeader } from '@/components/Layout';
 import { KPICard } from '@/components/KPICard';
@@ -9,7 +9,7 @@ import { AppUsersManager } from '@/components/AppUsersManager';
 import { AppSettingsManager } from '@/components/AppSettingsManager';
 import { useToast } from '@/context/ToastContext';
 import { useLocale } from '@/context/LocaleContext';
-import { api } from '@/lib/api';
+import { api, errorMessage } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 
 interface QrStats {
@@ -24,11 +24,22 @@ interface QrStats {
   by_type: Array<{ label: string; count: number; pct: number }>;
 }
 
+interface QrRow {
+  id: string | number;
+  type?: string;
+  title?: string;
+  profile_name?: string;
+  slug?: string;
+  scans_count?: number;
+  view_count?: number;
+  created_at?: string;
+}
+
+const QR_PER_PAGE = 20;
+
 export function QrMe() {
   const toast = useToast();
   const { t, locale } = useLocale();
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   
   // Real data state
   const [stats, setStats] = useState<QrStats>({
@@ -42,9 +53,13 @@ export function QrMe() {
     custom_profiles_count: 0,
     by_type: [],
   });
-  const [qrs, setQrs] = useState<any[]>([]);
+  const [qrs, setQrs] = useState<QrRow[]>([]);
   const [loadingQrs, setLoadingQrs] = useState(false);
+  const [qrsError, setQrsError] = useState<string | null>(null);
   const [qrSearch, setQrSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [qrPage, setQrPage] = useState(1);
+  const [qrTotal, setQrTotal] = useState(0);
   const [activeTab, setActiveTab] = useState<'stats' | 'users' | 'settings' | 'recent'>('stats');
 
   const fetchStats = useCallback(async () => {
@@ -54,33 +69,34 @@ export function QrMe() {
         setStats(res.data);
       }
     } catch (err) {
-      console.error('Failed to load QR Me stats:', err);
+      toast.error(t('sys.qr_stats_failed'), errorMessage(err, t('common.load_failed')));
     }
-  }, []);
+  }, [t, toast]);
+
+  // DASH-04: server-side search + pagination (debounced 300ms).
+  useEffect(() => {
+    const id = setTimeout(() => { setDebouncedSearch(qrSearch.trim()); setQrPage(1); }, 300);
+    return () => clearTimeout(id);
+  }, [qrSearch]);
 
   const fetchQrs = useCallback(async () => {
     setLoadingQrs(true);
+    setQrsError(null);
     try {
-      const res = await api.qrMe.list();
-      if (res?.data) {
-        setQrs(res.data);
-      }
+      const res = await api.qrMe.list({ page: qrPage, per_page: QR_PER_PAGE, search: debouncedSearch || undefined });
+      const rows: QrRow[] = Array.isArray(res?.data) ? res.data : [];
+      setQrs(rows);
+      setQrTotal(Number(res?.meta?.total ?? rows.length));
     } catch (err) {
-      console.error('Failed to load QR Me list:', err);
+      setQrsError(errorMessage(err, t('common.load_failed')));
     } finally {
       setLoadingQrs(false);
     }
-  }, []);
+  }, [qrPage, debouncedSearch, t]);
 
-  useEffect(() => {
-    setLoading(true);
-    Promise.all([
-      fetchStats(),
-      fetchQrs(),
-    ]).finally(() => {
-      setLoading(false);
-    });
-  }, [fetchStats, fetchQrs]);
+  useEffect(() => { fetchStats(); }, [fetchStats]);
+
+  useEffect(() => { fetchQrs(); }, [fetchQrs]);
 
   return (
     <div className="space-y-6">
@@ -122,17 +138,17 @@ export function QrMe() {
 
       {/* ── Navigation SubTabs (Tactile Segmented Control) ── */}
       <div className="flex items-center gap-1.5 p-1.5 mb-6 rounded-2xl bg-ink-900/80 border border-ink-800/80 backdrop-blur-md shadow-inner overflow-x-auto scrollbar-none">
-        {[
+        {([
           { key: 'stats', label: t('qr.tab_stats'), icon: <BarChart2 className="w-4 h-4" /> },
           { key: 'users', label: t('qr.tab_users'), icon: <Users className="w-4 h-4" /> },
-          { key: 'settings', label: locale === 'ar' ? 'إعدادات التطبيق' : 'App Settings', icon: <Settings className="w-4 h-4" /> },
+          { key: 'settings', label: t('sys.qr.app_settings'), icon: <Settings className="w-4 h-4" /> },
           { key: 'recent', label: t('qr.tab_recent'), icon: <Layers className="w-4 h-4" /> },
-        ].map(tTab => {
+        ] as const).map(tTab => {
           const isActive = activeTab === tTab.key;
           return (
             <button
               key={tTab.key}
-              onClick={() => setActiveTab(tTab.key as any)}
+              onClick={() => setActiveTab(tTab.key)}
               className={`flex items-center gap-2.5 px-4 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 ease-out shrink-0 active:scale-[0.97] ${
                 isActive
                   ? 'bg-gradient-to-r from-ink-800 to-ink-850 text-brand-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] border border-ink-700/60 ring-1 ring-brand-500/20'
@@ -229,17 +245,8 @@ export function QrMe() {
 
       {/* ── Tab 3: Recent Generations (Real database list) ── */}
       {activeTab === 'recent' && (() => {
-        const query = qrSearch.trim().toLowerCase();
-        const filteredQrs = qrs.filter(q => {
-          if (!query) return true;
-          return (
-            (q.title || '').toLowerCase().includes(query) ||
-            (q.profile_name || '').toLowerCase().includes(query) ||
-            (q.type || '').toLowerCase().includes(query) ||
-            (q.slug || '').toLowerCase().includes(query) ||
-            String(q.id || '').toLowerCase().includes(query)
-          );
-        });
+        const filteredQrs = qrs;
+        const qrPages = Math.max(1, Math.ceil(qrTotal / QR_PER_PAGE));
 
         return (
           <div className="card rounded-2xl border border-ink-800/80 overflow-hidden shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
@@ -252,28 +259,30 @@ export function QrMe() {
                   <div className="flex items-center gap-2">
                     <h3 className="text-sm font-bold text-ink-50">{t('qr.tab_recent')}</h3>
                     <span className="text-3xs font-bold px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-300 border border-brand-500/25 tabular-nums">
-                      {filteredQrs.length} / {qrs.length}
+                      {qrTotal}
                     </span>
                   </div>
                   <p className="text-2xs text-ink-400 mt-0.5">
-                    {locale === 'ar' ? 'سجل الباركودات المنشأة بواسطة المستخدمين' : 'Live stream of user-generated QR codes'}
+                    {t('sys.qr.live_stream_of_user_generated_qr')}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-3 w-full sm:w-auto">
                 <div className="relative flex-1 sm:w-64">
-                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                  <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-ink-400" aria-hidden="true" />
                   <input
                     type="text"
-                    placeholder={locale === 'ar' ? 'بحث في الباركود والروابط...' : 'Search QRs & slugs...'}
+                    placeholder={t('sys.qr.search_qrs_slugs')}
                     value={qrSearch}
                     onChange={(e) => setQrSearch(e.target.value)}
-                    className="w-full bg-ink-950 border border-ink-750 rounded-xl pl-9 pr-9 py-2 min-h-[42px] text-xs text-ink-100 placeholder-ink-500 focus:outline-none focus:border-brand-500"
+                    aria-label={t('sys.qr_search')}
+                    className="w-full bg-ink-950 border border-ink-750 rounded-xl ps-9 pe-9 py-2 min-h-[42px] text-xs text-ink-100 placeholder-ink-500 focus:outline-none focus:border-brand-500"
                   />
                   {qrSearch && (
                     <button
                       onClick={() => setQrSearch('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-200"
+                      aria-label={t('table.clear_search')}
+                      className="absolute end-3 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-200"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -281,6 +290,12 @@ export function QrMe() {
                 </div>
               </div>
             </div>
+            {qrsError && (
+              <div role="alert" className="px-5 py-3 text-xs text-danger-300 bg-danger-500/5 border-b border-danger-500/20 flex items-center justify-between">
+                <span>{qrsError}</span>
+                <button onClick={fetchQrs} className="btn-ghost text-xs">{t('state.try_again')}</button>
+              </div>
+            )}
             {loadingQrs ? (
               <div className="p-12 text-center text-xs text-ink-400 flex flex-col items-center justify-center gap-3">
                 <RefreshCw className="w-6 h-6 animate-spin text-brand-400" />
@@ -289,14 +304,14 @@ export function QrMe() {
             ) : filteredQrs.length === 0 ? (
               <div className="p-12 text-center flex flex-col items-center justify-center">
                 <p className="text-sm font-bold text-ink-100 mb-1">
-                  {qrSearch ? (locale === 'ar' ? 'لا توجد نتائج مطابقة لبحثك' : 'No matching QR codes') : t('qr.no_qrs_yet')}
+                  {qrSearch ? t('sys.qr.no_matching_qr_codes') : t('qr.no_qrs_yet')}
                 </p>
                 <p className="text-xs text-ink-400 max-w-sm mb-3">
-                  {qrSearch ? (locale === 'ar' ? 'جرّب تعديل كلمات البحث' : 'Try adjusting search terms') : t('qr.no_qrs_desc')}
+                  {qrSearch ? t('sys.qr.try_adjusting_search_terms') : t('qr.no_qrs_desc')}
                 </p>
                 {qrSearch && (
                   <button onClick={() => setQrSearch('')} className="btn-secondary text-xs px-3.5 py-1.5 rounded-xl active:scale-95">
-                    {locale === 'ar' ? 'إلغاء البحث' : 'Clear search'}
+                    {t('sys.qr.clear_search')}
                   </button>
                 )}
               </div>
@@ -327,6 +342,22 @@ export function QrMe() {
                     ))}
                   </tbody>
                 </table>
+                {qrTotal > QR_PER_PAGE && (
+                  <div className="flex items-center justify-between px-4 py-3 border-t border-ink-800">
+                    <p className="text-xs text-ink-400 tabular-nums">
+                      {t('table.showing', { from: (qrPage - 1) * QR_PER_PAGE + 1, to: Math.min(qrPage * QR_PER_PAGE, qrTotal), total: qrTotal })}
+                    </p>
+                    <div className="flex items-center gap-1">
+                      <button onClick={() => setQrPage(p => Math.max(1, p - 1))} disabled={qrPage <= 1} className="btn-ghost p-1.5 disabled:opacity-30" aria-label={t('table.prev')}>
+                        <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
+                      </button>
+                      <span className="text-xs text-ink-300 px-2 tabular-nums">{t('table.page_of', { page: qrPage, pages: qrPages })}</span>
+                      <button onClick={() => setQrPage(p => Math.min(qrPages, p + 1))} disabled={qrPage >= qrPages} className="btn-ghost p-1.5 disabled:opacity-30" aria-label={t('table.next')}>
+                        <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

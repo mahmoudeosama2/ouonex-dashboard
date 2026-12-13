@@ -1,14 +1,14 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import {
-  Wallet, Clock, CheckCircle2, XCircle, TrendingUp, Filter, Receipt,
-  Check, X, AlertCircle, Lock, Search, Inbox,
+  Wallet, Clock, CheckCircle2, XCircle, TrendingUp, Receipt,
+  Check, X, AlertCircle, Lock, Inbox, ChevronLeft, ChevronRight,
 } from 'lucide-react';
-import { api } from '@/lib/api';
-import type { Payment, Product, PaymentStatus } from '@/lib/types';
+import { api, errorMessage, isApiError } from '@/lib/api';
+import type { Payment, Product } from '@/lib/types';
 import { KPICard } from '@/components/KPICard';
 import { DataTable, type Column } from '@/components/DataTable';
 import { FilterBar, type FilterItem } from '@/components/FilterBar';
-import { ConfirmActionModal } from '@/components/ConfirmActionModal';
+import { ConfirmActionModal, useConfirm } from '@/components/ConfirmActionModal';
 import { ReceiptModal } from '@/components/ReceiptModal';
 import { StatusBadge, ProductBadge } from '@/components/Badge';
 import { LineChart, BarChart, CHART_COLORS } from '@/components/Charts';
@@ -18,123 +18,208 @@ import { PageHeader } from '@/components/Layout';
 import { useToast } from '@/context/ToastContext';
 import { useRole } from '@/context/RoleContext';
 import { useLocale } from '@/context/LocaleContext';
-import { egp, compactEGP, dateTime, timeAgo } from '@/lib/format';
+import { money, compactMoney, timeAgo, sumByCurrency, formatCurrencyTotals, localDateISO } from '@/lib/format';
 
 type Tab = 'pending' | 'all' | 'rejected';
 
+/** Payments are EGP unless the backend says otherwise. */
+const curOf = (p: Payment) => (p.currency || 'EGP').toUpperCase();
+
+/** Max rows fetched to compute revenue/pending-amount breakdowns when the backend gives no totals. */
+const STATS_SAMPLE = 500;
+
+interface Stats {
+  pendingCount: number;
+  rejectedCount: number;
+  paidCount: number;
+  revenue: Record<string, number>;
+  pendingAmount: Record<string, number>;
+  /** True when revenue/pending amounts were computed from a partial sample (no backend totals). */
+  partial: boolean;
+  chartCurrency: string;
+  revenueHistory: { date: string; value: number }[];
+  productRevenue: { label: string; value: number; color?: string }[];
+}
+
+const EMPTY_STATS: Stats = {
+  pendingCount: 0, rejectedCount: 0, paidCount: 0, revenue: {}, pendingAmount: {}, partial: false,
+  chartCurrency: 'EGP', revenueHistory: [], productRevenue: [],
+};
+
+/** Reads backend-provided per-currency totals if the response carries them (meta.totals / totals). */
+function backendTotals(r: unknown): Record<string, number> | null {
+  const obj = r as { meta?: { totals?: unknown }; totals?: unknown } | null;
+  const tot = obj?.meta?.totals ?? obj?.totals;
+  if (tot && typeof tot === 'object' && !Array.isArray(tot)) {
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(tot as Record<string, unknown>)) {
+      const n = Number(v);
+      if (Number.isFinite(n)) out[k.toUpperCase()] = n;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  return null;
+}
+
 export function Finance() {
   const { canApprove, actorName } = useRole();
-  const { t, locale } = useLocale();
+  const { t } = useLocale();
   const toast = useToast();
+  const { confirm: askConfirm, confirmDialog } = useConfirm();
   const [tab, setTab] = useState<Tab>('pending');
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
   const [total, setTotal] = useState(0);
   const [productFilter, setProductFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirm, setConfirm] = useState<{ payment: Payment; action: 'approve' | 'reject' } | null>(null);
   const [receiptModal, setReceiptModal] = useState<{ payment: Payment; action: 'approve' | 'reject' } | null>(null);
   const [acting, setActing] = useState(false);
-  const [kpis, setKpis] = useState({ total: 0, pending: 0, pendingAmount: 0, rejected: 0, approved: 0 });
-  const [revenueHistory, setRevenueHistory] = useState<{ date: string; value: number }[]>([]);
-  const [productRevenue, setProductRevenue] = useState<{ label: string; value: number; color?: string }[]>([]);
+  const [stats, setStats] = useState<Stats>(EMPTY_STATS);
+  const [statsLoading, setStatsLoading] = useState(true);
+
+  // Server-side search (DASH-04): debounce the typed query before hitting the API.
+  useEffect(() => {
+    const id = setTimeout(() => { setSearchQuery(searchInput.trim()); setPage(1); }, 300);
+    return () => clearTimeout(id);
+  }, [searchInput]);
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError(false);
+    setError(null);
     try {
+      const product = productFilter === 'all' ? undefined : productFilter as Product;
       if (tab === 'pending') {
-        const res = await api.payments.pending();
-        setPayments(res);
-        setTotal(res.length);
+        const res = await api.payments.pending({ page, per_page: perPage, product, search: searchQuery || undefined });
+        setPayments(res.data);
+        setTotal(res.meta.total);
       } else {
         const status = tab === 'rejected' ? 'rejected' : statusFilter;
         const res = await api.payments.list({
-          product: productFilter === 'all' ? undefined : productFilter as Product,
+          product,
           status: status === 'all' ? undefined : status,
-          search: searchQuery.trim() || undefined,
+          search: searchQuery || undefined,
           page,
-          per_page: 10
+          per_page: perPage,
         });
         setPayments(res.data);
         setTotal(res.meta.total);
       }
-      const all = await api.payments.list({ per_page: 200 });
-      setKpis({
-        total: all.data.reduce((s, p) => s + (p.status === 'paid' ? p.submitted_amount : 0), 0),
-        pending: all.data.filter(p => p.status === 'pending_review').length,
-        pendingAmount: all.data.filter(p => p.status === 'pending_review').reduce((s, p) => s + p.submitted_amount, 0),
-        rejected: all.data.filter(p => p.status === 'rejected').length,
-        approved: all.data.filter(p => p.status === 'paid').length,
-      });
-
-      // Aggregate real daily revenue over the last 30 days
-      const revMap = new Map<string, number>();
-      all.data.forEach(p => {
-        if (p.status === 'paid') {
-          const dateStr = (p.reviewed_at || p.created_at || '').slice(0, 10);
-          if (dateStr) {
-            revMap.set(dateStr, (revMap.get(dateStr) || 0) + (p.submitted_amount || 0));
-          }
-        }
-      });
-
-      const timeline: { date: string; value: number }[] = [];
-      for (let d = 29; d >= 0; d--) {
-        const dateKey = new Date(Date.now() - d * 86_400_000).toISOString().slice(0, 10);
-        timeline.push({
-          date: dateKey,
-          value: revMap.get(dateKey) || 0,
-        });
-      }
-      setRevenueHistory(timeline);
-
-      // Aggregate real approved revenue grouped by product
-      const prodMap: Record<string, number> = {
-        dawaty: 0,
-        digital_menu: 0,
-        cv_maker: 0,
-        qr_me: 0,
-      };
-      all.data.forEach(p => {
-        if (p.status === 'paid' && p.product in prodMap) {
-          prodMap[p.product] += (p.submitted_amount || 0);
-        }
-      });
-
-      setProductRevenue([
-        { label: 'Dawaty', value: prodMap.dawaty, color: CHART_COLORS.pink },
-        { label: 'Digital Menu', value: prodMap.digital_menu, color: CHART_COLORS.brand },
-        { label: 'CV Maker', value: prodMap.cv_maker, color: CHART_COLORS.accent },
-        { label: 'QR Me', value: prodMap.qr_me, color: CHART_COLORS.warning },
-      ]);
-    } catch {
-      setError(true);
+    } catch (err) {
+      setError(errorMessage(err, t('fin.load_failed')));
     } finally {
       setLoading(false);
     }
-  }, [tab, page, productFilter, statusFilter, searchQuery]);
+  }, [tab, page, perPage, productFilter, statusFilter, searchQuery, t]);
+
+  // KPIs come from meta.total (DASH-04) and amounts are grouped per currency (PAY-19 / DASH-05).
+  const loadStats = useCallback(async () => {
+    setStatsLoading(true);
+    try {
+      const [pendingRes, rejectedRes, paidRes] = await Promise.all([
+        api.payments.pending({ page: 1, per_page: STATS_SAMPLE }),
+        api.payments.list({ status: 'rejected', page: 1, per_page: 1 }),
+        api.payments.list({ status: 'paid', page: 1, per_page: STATS_SAMPLE }),
+      ]);
+
+      const paid = paidRes.data;
+      const revenue = backendTotals(paidRes) ?? sumByCurrency(paid, p => p.submitted_amount, curOf);
+      const pendingAmount = backendTotals(pendingRes) ?? sumByCurrency(pendingRes.data, p => p.submitted_amount, curOf);
+      const partial = (!backendTotals(paidRes) && paidRes.meta.total > paid.length)
+        || (!backendTotals(pendingRes) && pendingRes.meta.total > pendingRes.data.length);
+
+      // Charts show a single currency (the one with most revenue) so values are never mixed.
+      const chartCurrency = Object.entries(sumByCurrency(paid, p => p.submitted_amount, curOf))
+        .sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'EGP';
+      const inChartCur = paid.filter(p => curOf(p) === chartCurrency);
+
+      const revMap = new Map<string, number>();
+      inChartCur.forEach(p => {
+        const iso = p.reviewed_at || p.created_at;
+        if (!iso) return;
+        const key = localDateISO(new Date(iso));
+        revMap.set(key, (revMap.get(key) || 0) + (p.submitted_amount || 0));
+      });
+      const today = new Date();
+      const revenueHistory: { date: string; value: number }[] = [];
+      for (let d = 29; d >= 0; d--) {
+        const key = localDateISO(new Date(today.getFullYear(), today.getMonth(), today.getDate() - d));
+        revenueHistory.push({ date: key, value: revMap.get(key) || 0 });
+      }
+
+      const prodMap: Record<string, number> = { dawaty: 0, digital_menu: 0, cv_maker: 0, qr_me: 0 };
+      inChartCur.forEach(p => {
+        if (p.product in prodMap) prodMap[p.product] += (p.submitted_amount || 0);
+      });
+
+      setStats({
+        pendingCount: pendingRes.meta.total,
+        rejectedCount: rejectedRes.meta.total,
+        paidCount: paidRes.meta.total,
+        revenue,
+        pendingAmount,
+        partial,
+        chartCurrency,
+        revenueHistory,
+        productRevenue: [
+          { label: 'Dawaty', value: prodMap.dawaty, color: CHART_COLORS.pink },
+          { label: 'Digital Menu', value: prodMap.digital_menu, color: CHART_COLORS.brand },
+          { label: 'CV Maker', value: prodMap.cv_maker, color: CHART_COLORS.accent },
+          { label: 'QR Me', value: prodMap.qr_me, color: CHART_COLORS.warning },
+        ],
+      });
+    } catch (err) {
+      toast.error(t('fin.stats_failed'), errorMessage(err, t('common.load_failed')));
+    } finally {
+      setStatsLoading(false);
+    }
+  }, [t, toast]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadStats(); }, [loadStats]);
+
+  const approve = async (p: Payment, allowOverpayment = false) => {
+    await api.payments.approve(p.id, actorName, allowOverpayment ? { allow_overpayment: true } : undefined);
+    toast.success(t('fin.approved_toast'), `${p.user_name} · ${money(p.submitted_amount, curOf(p))}`);
+  };
 
   const handleConfirm = async (reason?: string) => {
     if (!confirm) return;
+    const { payment, action } = confirm;
     setActing(true);
     try {
-      if (confirm.action === 'approve') {
-        await api.payments.approve(confirm.payment.id, actorName);
-        toast.success('Payment approved', `${confirm.payment.user_name} · ${egp(confirm.payment.submitted_amount)}`);
+      if (action === 'approve') {
+        try {
+          await approve(payment);
+        } catch (err) {
+          // C11 / PAY-14: overpaid orders need an explicit admin confirmation.
+          if (isApiError(err, 'OVERPAYMENT_REQUIRES_EXPLICIT_CONFIRMATION')) {
+            setConfirm(null);
+            const ok = await askConfirm({
+              title: t('pay.overpaid_title'),
+              message: `${t('pay.overpaid_msg')}\n${t('pay.amount')}: ${money(payment.submitted_amount, curOf(payment))} · ${t('pay.expected')}: ${money(payment.expected_amount, curOf(payment))}`,
+              confirmLabel: t('pay.overpaid_confirm'),
+              tone: 'warning',
+            });
+            if (!ok) return;
+            await approve(payment, true);
+          } else {
+            throw err;
+          }
+        }
       } else {
-        await api.payments.reject(confirm.payment.id, reason ?? '', actorName);
-        toast.error('Payment rejected', `${confirm.payment.user_name} · ${reason?.slice(0, 60)}...`);
+        await api.payments.reject(payment.id, reason ?? '', actorName);
+        toast.success(t('fin.rejected_toast'), `${payment.user_name} · ${(reason ?? '').slice(0, 60)}`);
       }
       setConfirm(null);
-      await load();
-    } catch {
-      toast.error('Action failed', 'Please try again');
+      await Promise.all([load(), loadStats()]);
+    } catch (err) {
+      toast.error(t('fin.action_failed'), errorMessage(err, t('common.action_failed')));
     } finally {
       setActing(false);
     }
@@ -143,11 +228,11 @@ export function Finance() {
   const filters: FilterItem[] = [
     {
       type: 'search',
-      value: searchQuery,
-      placeholder: locale === 'ar' ? 'بحث بالرقم المرجعي، اسم العميل، الإيميل، أو الوسيلة...' : 'Search by reference ID, customer name, email, or method...',
-      onChange: (v: string) => { setSearchQuery(v); setPage(1); },
+      value: searchInput,
+      placeholder: t('fin.search_placeholder'),
+      onChange: (v: string) => setSearchInput(v),
     },
-    ...(tab !== 'pending' ? [{
+    {
       type: 'select' as const, label: t('finance.filter_product'), value: productFilter,
       options: [
         { label: t('finance.filter_all'), value: 'all' },
@@ -157,7 +242,7 @@ export function Finance() {
         { label: 'QR Me', value: 'qr_me' },
       ],
       onChange: (v: string) => { setProductFilter(v); setPage(1); },
-    }] : []),
+    },
     ...(tab === 'all' ? [{
       type: 'select' as const, label: t('finance.filter_status'), value: statusFilter,
       options: [
@@ -168,26 +253,19 @@ export function Finance() {
       ],
       onChange: (v: string) => { setStatusFilter(v); setPage(1); },
     }] : []),
+    {
+      type: 'select' as const, label: t('table.per_page'), value: String(perPage),
+      options: [10, 25, 50, 100].map(n => ({ label: String(n), value: String(n) })),
+      onChange: (v: string) => { setPerPage(Number(v) || 10); setPage(1); },
+    },
   ];
-
-  const displayedPending = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return payments;
-    return payments.filter(p =>
-      p.reference_id?.toLowerCase().includes(q) ||
-      p.user_name?.toLowerCase().includes(q) ||
-      p.user_email?.toLowerCase().includes(q) ||
-      p.method?.toLowerCase().includes(q) ||
-      String(p.submitted_amount).includes(q)
-    );
-  }, [payments, searchQuery]);
 
   const columns: Column<Payment>[] = [
     {
       key: 'reference', header: t('finance.th_reference'), sortValue: r => r.reference_id,
       render: r => (
         <div>
-          <p className="font-mono text-xs text-ink-100 font-semibold">{r.reference_id}</p>
+          <p className="font-mono text-xs text-ink-100 font-semibold" dir="ltr">{r.reference_id}</p>
           <p className="text-2xs text-ink-500">{r.method}</p>
         </div>
       ),
@@ -200,7 +278,7 @@ export function Finance() {
         const isMonthlySub = r.plan_name === 'Monthly Subscription' || r.user_name === 'Monthly Subscription';
         const displayName = r.user_name && r.user_name !== 'Monthly Subscription'
           ? r.user_name
-          : (r.user_email || (locale === 'ar' ? 'مشترك (اشتراك شهري)' : 'Monthly Subscriber'));
+          : (r.user_email || t('fin.monthly_subscriber'));
 
         return (
           <div className="flex flex-col min-w-[150px]">
@@ -208,13 +286,13 @@ export function Finance() {
               {displayName}
             </span>
             {r.user_email ? (
-              <span className="text-2xs text-brand-400 font-mono tracking-tight mt-0.5 select-all hover:underline">
+              <span className="text-2xs text-brand-400 font-mono tracking-tight mt-0.5 select-all hover:underline" dir="ltr">
                 {r.user_email}
               </span>
             ) : null}
             {isMonthlySub && (
               <span className="inline-flex items-center gap-1 mt-1 text-[10px] px-1.5 py-0.5 rounded-md bg-brand-500/10 text-brand-300 border border-brand-500/20 font-medium w-fit">
-                {locale === 'ar' ? 'اشتراك شهري' : 'Monthly Subscription'}
+                {t('fin.monthly_subscription')}
               </span>
             )}
           </div>
@@ -226,10 +304,10 @@ export function Finance() {
       key: 'amount', header: t('finance.th_amount'), sortValue: r => r.submitted_amount,
       render: r => (
         <div>
-          <p className="font-semibold text-ink-100 tabular-nums">{egp(r.submitted_amount)}</p>
+          <p className="font-semibold text-ink-100 tabular-nums">{money(r.submitted_amount, curOf(r))}</p>
           {r.expected_amount !== r.submitted_amount && (
             <p className="text-2xs text-warning-400">
-              {locale === 'ar' ? `المتوقع ${egp(r.expected_amount)}` : `expected ${egp(r.expected_amount)}`}
+              {t('fin.expected_amount', { amount: money(r.expected_amount, curOf(r)) })}
             </p>
           )}
         </div>
@@ -239,7 +317,9 @@ export function Finance() {
     { key: 'date', header: t('finance.th_submitted'), sortValue: r => r.created_at, render: r => <span className="text-xs text-ink-400">{timeAgo(r.created_at)}</span> },
   ];
 
-  if (error) return <ErrorState message="Failed to load payments." onRetry={load} />;
+  if (error && !payments.length) return <ErrorState message={error} onRetry={load} />;
+
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
 
   return (
     <div>
@@ -250,48 +330,54 @@ export function Finance() {
       />
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        {loading && !kpis.total ? (
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-3">
+        {statsLoading && !stats.paidCount && !stats.pendingCount ? (
           Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)
         ) : (
           <>
-            <KPICard label={t('finance.kpi_total_revenue')} value={kpis.total} format="egp" icon={<TrendingUp className="w-4 h-4" />} accent="success" />
-            <KPICard label={t('finance.kpi_pending_review')} value={kpis.pending} format="num" icon={<Clock className="w-4 h-4" />} highlight />
-            <KPICard label={t('finance.kpi_pending_amount')} value={kpis.pendingAmount} format="egp" icon={<Wallet className="w-4 h-4" />} accent="warning" />
-            <KPICard label={t('finance.kpi_rejected')} value={kpis.rejected} format="num" icon={<XCircle className="w-4 h-4" />} accent="danger" />
+            <KPICard label={t('finance.kpi_total_revenue')} value={0} display={formatCurrencyTotals(stats.revenue)} icon={<TrendingUp className="w-4 h-4" />} accent="success" />
+            <KPICard label={t('finance.kpi_pending_review')} value={stats.pendingCount} format="num" icon={<Clock className="w-4 h-4" />} highlight={stats.pendingCount > 0} />
+            <KPICard label={t('finance.kpi_pending_amount')} value={0} display={formatCurrencyTotals(stats.pendingAmount)} icon={<Wallet className="w-4 h-4" />} accent="warning" />
+            <KPICard label={t('finance.kpi_rejected')} value={stats.rejectedCount} format="num" icon={<XCircle className="w-4 h-4" />} accent="danger" />
           </>
         )}
       </div>
+      {stats.partial && (
+        <p className="text-2xs text-ink-500 mb-6">{t('fin.partial_note', { n: STATS_SAMPLE })}</p>
+      )}
+      {!stats.partial && <div className="mb-3" />}
 
       {/* Revenue charts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
         <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] lg:col-span-2">
           <h3 className="text-sm font-bold text-ink-100 mb-1">{t('finance.chart_rev_over_time')}</h3>
-          <p className="text-xs text-ink-400 mb-4">{t('finance.chart_rev_over_time_sub')}</p>
-          <LineChart data={revenueHistory} height={200} color={CHART_COLORS.success} format={n => egp(n)} />
+          <p className="text-xs text-ink-400 mb-4">{t('finance.chart_rev_over_time_sub')} · {stats.chartCurrency}</p>
+          <LineChart data={stats.revenueHistory} height={200} color={CHART_COLORS.success} format={n => money(n, stats.chartCurrency)} />
         </div>
         <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
           <h3 className="text-sm font-bold text-ink-100 mb-1">{t('finance.chart_rev_by_product')}</h3>
-          <p className="text-xs text-ink-400 mb-4">{t('finance.chart_rev_by_product_sub')}</p>
+          <p className="text-xs text-ink-400 mb-4">{t('finance.chart_rev_by_product_sub')} · {stats.chartCurrency}</p>
           <BarChart
-            data={productRevenue}
+            data={stats.productRevenue}
             height={200}
-            format={n => compactEGP(n)}
+            format={n => compactMoney(n, stats.chartCurrency)}
           />
         </div>
       </div>
 
       {/* Tabs (Tactile Segmented Control) */}
-      <div className="flex items-center gap-1.5 p-1.5 mb-6 rounded-2xl bg-ink-900/80 border border-ink-800/80 backdrop-blur-md shadow-inner overflow-x-auto scrollbar-none">
+      <div className="flex items-center gap-1.5 p-1.5 mb-6 rounded-2xl bg-ink-900/80 border border-ink-800/80 backdrop-blur-md shadow-inner overflow-x-auto scrollbar-none" role="tablist">
         {([
-          { key: 'pending' as Tab, label: t('finance.tab_pending'), icon: <Clock className="w-4 h-4" />, badge: kpis.pending },
+          { key: 'pending' as Tab, label: t('finance.tab_pending'), icon: <Clock className="w-4 h-4" />, badge: stats.pendingCount },
           { key: 'all' as Tab, label: t('finance.tab_all'), icon: <Wallet className="w-4 h-4" />, badge: 0 },
-          { key: 'rejected' as Tab, label: t('finance.tab_rejected'), icon: <XCircle className="w-4 h-4" />, badge: kpis.rejected },
+          { key: 'rejected' as Tab, label: t('finance.tab_rejected'), icon: <XCircle className="w-4 h-4" />, badge: stats.rejectedCount },
         ]).map(tItem => {
           const isActive = tab === tItem.key;
           return (
             <button
               key={tItem.key}
+              role="tab"
+              aria-selected={isActive}
               onClick={() => { setTab(tItem.key); setPage(1); }}
               className={`flex items-center gap-2.5 px-4 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 ease-out shrink-0 active:scale-[0.97] ${
                 isActive
@@ -303,7 +389,7 @@ export function Finance() {
                 {tItem.icon}
               </span>
               <span>{tItem.label}</span>
-              {tItem.badge !== undefined && tItem.badge > 0 && (
+              {tItem.badge > 0 && (
                 <span className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-3xs font-bold ${
                   tItem.key === 'pending'
                     ? 'bg-amber-400 text-ink-950 shadow-sm animate-pulse'
@@ -317,9 +403,15 @@ export function Finance() {
         })}
       </div>
 
-      {filters.length > 0 && (
-        <div className="mb-6">
-          <FilterBar filters={filters} />
+      <div className="mb-6">
+        <FilterBar filters={filters} />
+      </div>
+
+      {error && payments.length > 0 && (
+        <div role="alert" className="mb-4 flex items-center gap-2 rounded-xl bg-danger-500/10 border border-danger-500/30 p-3 text-xs text-danger-300">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span className="flex-1">{error}</span>
+          <button onClick={load} className="btn-ghost text-xs">{t('state.try_again')}</button>
         </div>
       )}
 
@@ -328,19 +420,19 @@ export function Finance() {
         <div className="space-y-3">
           {loading ? (
             Array.from({ length: 4 }).map((_, i) => <div key={i} className="card p-4"><div className="flex gap-4"><div className="skeleton h-12 w-12 rounded-lg" /><div className="flex-1 space-y-2"><div className="skeleton h-4 w-1/3" /><div className="skeleton h-3 w-1/2" /></div></div></div>)
-          ) : displayedPending.length === 0 ? (
+          ) : payments.length === 0 ? (
             <div className="card">
-              {searchQuery.trim() ? (
+              {searchQuery ? (
                 <EmptyState
                   icon={<Inbox className="w-5 h-5" />}
-                  title={locale === 'ar' ? 'لم يتم العثور على دفعات معلقة' : 'No matching pending payments'}
-                  message={locale === 'ar' ? `لا توجد دفعات بانتظار المراجعة تطابق: "${searchQuery}"` : `No pending payments match "${searchQuery}"`}
+                  title={t('fin.no_matching_pending')}
+                  message={t('fin.no_matching_pending_for', { q: searchQuery })}
                   action={
                     <button
-                      onClick={() => setSearchQuery('')}
+                      onClick={() => setSearchInput('')}
                       className="btn-ghost text-xs text-brand-400 hover:text-brand-300 mt-2"
                     >
-                      {locale === 'ar' ? 'إعادة تعيين البحث' : 'Reset search'}
+                      {t('table.reset_search')}
                     </button>
                   }
                 />
@@ -349,30 +441,47 @@ export function Finance() {
               )}
             </div>
           ) : (
-            displayedPending.map(p => (
-              <PendingPaymentRow key={p.id} payment={p} canApprove={canApprove} onApprove={() => {
-                if (p.receipt_url) {
-                  setReceiptModal({ payment: p, action: 'approve' });
-                } else {
-                  setConfirm({ payment: p, action: 'approve' });
-                }
-              }} onReject={() => setConfirm({ payment: p, action: 'reject' })} onViewReceipt={() => setReceiptModal({ payment: p, action: 'approve' })} />
-            ))
+            <>
+              {payments.map(p => (
+                <PendingPaymentRow key={p.id} payment={p} canApprove={canApprove} onApprove={() => {
+                  if (p.receipt_url) {
+                    setReceiptModal({ payment: p, action: 'approve' });
+                  } else {
+                    setConfirm({ payment: p, action: 'approve' });
+                  }
+                }} onReject={() => setConfirm({ payment: p, action: 'reject' })} onViewReceipt={() => setReceiptModal({ payment: p, action: 'approve' })} />
+              ))}
+              {total > perPage && (
+                <div className="card flex items-center justify-between px-4 py-3">
+                  <p className="text-xs text-ink-400 tabular-nums">
+                    {t('table.showing', { from: (page - 1) * perPage + 1, to: Math.min(page * perPage, total), total })}
+                  </p>
+                  <div className="flex items-center gap-1">
+                    <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1} className="btn-ghost p-1.5 disabled:opacity-30" aria-label={t('table.prev')} title={t('table.prev')}>
+                      <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
+                    </button>
+                    <span className="text-xs text-ink-300 px-2 tabular-nums">{t('table.page_of', { page, pages: totalPages })}</span>
+                    <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages} className="btn-ghost p-1.5 disabled:opacity-30" aria-label={t('table.next')} title={t('table.next')}>
+                      <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       ) : (
         <DataTable
-          searchQuery={searchQuery}
-          onSearch={(q) => { setSearchQuery(q); setPage(1); }}
+          serverSearch
+          searchable={false}
           columns={columns}
           rows={payments}
           loading={loading}
           page={page}
-          perPage={10}
+          perPage={perPage}
           total={total}
           onPageChange={setPage}
-          emptyTitle={tab === 'rejected' ? (locale === 'ar' ? 'لا توجد دفعات مرفوضة' : 'No rejected payments') : (locale === 'ar' ? 'لم يتم العثور على معاملات' : 'No transactions found')}
-          emptyMessage={locale === 'ar' ? 'جرب تغيير خيارات التصفية أو البحث.' : 'Try adjusting your filters or search.'}
+          emptyTitle={tab === 'rejected' ? t('fin.no_rejected') : t('fin.no_transactions')}
           rowActions={(r) => (
             tab === 'rejected' ? (
               <span className="text-xs text-ink-400 max-w-[200px] truncate block" title={r.reject_reason}>{r.reject_reason}</span>
@@ -388,6 +497,7 @@ export function Finance() {
         onConfirm={handleConfirm}
         onClose={() => !acting && setConfirm(null)}
       />
+      {confirmDialog}
 
       <ReceiptModal
         open={!!receiptModal}
@@ -400,7 +510,7 @@ export function Finance() {
             onClick={() => { setConfirm({ payment: receiptModal.payment, action: receiptModal.action }); setReceiptModal(null); }}
             className="btn-success px-6 min-h-[46px] rounded-2xl text-sm font-bold shadow-2xl flex items-center gap-2 active:scale-95 transition-all cursor-pointer"
           >
-            <Check className="w-4 h-4" /> {locale === 'ar' ? 'متابعة للاعتماد' : 'Proceed to approve'}
+            <Check className="w-4 h-4" /> {t('fin.proceed_approve')}
           </button>
         </div>
       )}
@@ -415,12 +525,13 @@ function PendingPaymentRow({ payment, canApprove, onApprove, onReject, onViewRec
   onReject: () => void;
   onViewReceipt: () => void;
 }) {
-  const { t, locale } = useLocale();
+  const { t } = useLocale();
+  const cur = curOf(payment);
   const mismatch = payment.expected_amount !== payment.submitted_amount;
   const isMonthlySub = payment.plan_name === 'Monthly Subscription' || payment.user_name === 'Monthly Subscription';
   const displayName = payment.user_name && payment.user_name !== 'Monthly Subscription'
     ? payment.user_name
-    : (payment.user_email || (locale === 'ar' ? 'مشترك (اشتراك شهري)' : 'Monthly Subscriber'));
+    : (payment.user_email || t('fin.monthly_subscriber'));
 
   return (
     <div className="card p-5 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] hover:border-ink-700/80 transition-all duration-200 group">
@@ -436,24 +547,24 @@ function PendingPaymentRow({ payment, canApprove, onApprove, onReject, onViewRec
           <div>
             <p className="text-sm font-bold text-ink-100 truncate">{displayName}</p>
             {payment.user_email && (
-              <p className="text-2xs text-brand-400 font-mono tracking-tight mt-0.5 select-all">{payment.user_email}</p>
+              <p className="text-2xs text-brand-400 font-mono tracking-tight mt-0.5 select-all" dir="ltr">{payment.user_email}</p>
             )}
             {isMonthlySub && (
               <span className="inline-flex items-center gap-1 mt-1 text-[10px] px-2 py-0.5 rounded-md bg-brand-500/15 text-brand-300 border border-brand-500/25 font-semibold">
-                {locale === 'ar' ? 'اشتراك شهري' : 'Monthly Subscription'}
+                {t('fin.monthly_subscription')}
               </span>
             )}
-            <p className="text-2xs text-ink-500 font-mono mt-0.5">{payment.reference_id}</p>
+            <p className="text-2xs text-ink-500 font-mono mt-0.5" dir="ltr">{payment.reference_id}</p>
           </div>
           <div className="flex items-center gap-2">
             <ProductBadge product={payment.product} />
             <span className="text-2xs font-medium text-ink-400 bg-ink-900 px-2 py-0.5 rounded-md border border-ink-800">{payment.method}</span>
           </div>
           <div>
-            <p className="text-sm font-bold text-ink-100 tabular-nums">{egp(payment.submitted_amount)}</p>
+            <p className="text-sm font-bold text-ink-100 tabular-nums">{money(payment.submitted_amount, cur)}</p>
             {mismatch && (
               <p className="text-2xs font-medium text-warning-400 mt-0.5">
-                {locale === 'ar' ? `المتوقع ${egp(payment.expected_amount)}` : `expected ${egp(payment.expected_amount)}`}
+                {t('fin.expected_amount', { amount: money(payment.expected_amount, cur) })}
               </p>
             )}
             {payment.receipt_url && (
@@ -482,9 +593,9 @@ function PendingPaymentRow({ payment, canApprove, onApprove, onReject, onViewRec
                 </button>
               </>
             ) : (
-              <div className="flex items-center gap-1.5 text-2xs text-ink-400 px-2.5 py-1.5 rounded-xl bg-ink-850 border border-ink-700/60" title="Requires Owner, Admin, or Finance role">
+              <div className="flex items-center gap-1.5 text-2xs text-ink-400 px-2.5 py-1.5 rounded-xl bg-ink-850 border border-ink-700/60" title={t('fin.requires_finance_role_long')}>
                 <Lock className="w-3.5 h-3.5" />
-                <span>{locale === 'ar' ? 'الاعتماد يتطلب صلاحية المالية' : 'Requires Finance role'}</span>
+                <span>{t('fin.requires_finance_role')}</span>
               </div>
             )}
           </div>
@@ -494,12 +605,12 @@ function PendingPaymentRow({ payment, canApprove, onApprove, onReject, onViewRec
         <div className="mt-3.5 flex items-start gap-2.5 rounded-xl bg-warning-500/10 border border-warning-500/25 p-3">
           <AlertCircle className="w-4 h-4 text-warning-400 mt-0.5 shrink-0" />
           <p className="text-xs text-ink-300">
-            {t('finance.mismatch_warning', { sub: egp(payment.submitted_amount), exp: egp(payment.expected_amount) })}
+            {t('finance.mismatch_warning', { sub: money(payment.submitted_amount, cur), exp: money(payment.expected_amount, cur) })}
           </p>
         </div>
       )}
       <div className="mt-3 flex items-center gap-2 text-2xs text-ink-500">
-        <Clock className="w-3.5 h-3.5" /> {locale === 'ar' ? `أرسلت ${timeAgo(payment.created_at)}` : `Submitted ${timeAgo(payment.created_at)}`}
+        <Clock className="w-3.5 h-3.5" /> {t('fin.submitted_ago', { ago: timeAgo(payment.created_at) })}
       </div>
     </div>
   );

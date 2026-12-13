@@ -1,14 +1,15 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Settings as SettingsIcon, Users, ScrollText, Activity, ShieldCheck,
-  CheckCircle2, XCircle, Crown, Lock, Save, Loader2, Bell, Globe, Building,
-  FileText, QrCode, Zap, AlertTriangle, Smartphone, Tag, Rocket, UtensilsCrossed,
-  UserPlus, Edit2, Trash2, Mail, Phone, Key, Check, CheckSquare, Square, Store, X, Search, Shield,
-  Cpu, HardDrive, Database, Server, RefreshCw, Gauge, Heart, ArrowUpRight,
+  CheckCircle2, XCircle, Crown, Lock, Save, Loader2, Bell, Building,
+  Zap, AlertTriangle, Smartphone,
+  UserPlus, Edit2, Trash2, Mail, Phone, Key, CheckSquare, Square, Store, X, Search, Shield,
+  Cpu, HardDrive, Database, Server, RefreshCw, Gauge,
   Wallet, CreditCard, Link2,
 } from 'lucide-react';
-import { api } from '@/lib/api';
-import type { TeamMember, AuditLogEntry, HealthIndicator, Role, ServerMetrics } from '@/lib/types';
+import { api, errorMessage } from '@/lib/api';
+import { useConfirm } from '@/components/ConfirmActionModal';
+import type { TeamMember, AuditLogEntry, Role, ServerMetrics } from '@/lib/types';
 import { DataTable, type Column } from '@/components/DataTable';
 import { ErrorState, EmptyState } from '@/components/EmptyState';
 import { PageHeader } from '@/components/Layout';
@@ -16,7 +17,7 @@ import { CardSkeleton } from '@/components/Skeleton';
 import { useRole } from '@/context/RoleContext';
 import { useToast } from '@/context/ToastContext';
 import { ROLES, ALL_PAGES, ALL_APPS, PAGE_ACCESS, type PageKey } from '@/lib/rbac';
-import { dateTime, timeAgo, formatHealthName, formatProductLabel } from '@/lib/format';
+import { dateTime, timeAgo } from '@/lib/format';
 import { useLocale } from '@/context/LocaleContext';
 
 
@@ -25,7 +26,6 @@ type SubTab = 'team' | 'audit' | 'health' | 'general';
 export function Settings({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
   const { t } = useLocale();
   const { canManageTeam } = useRole();
-  const toast = useToast();
   const [tab, setTab] = useState<SubTab>('general');
 
   return (
@@ -75,6 +75,7 @@ export function Settings({ onNavigate }: { onNavigate?: (p: PageKey) => void }) 
 function TeamTab({ canManage }: { canManage: boolean }) {
   const { t, locale } = useLocale();
   const toast = useToast();
+  const { confirm, confirmDialog } = useConfirm();
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -162,7 +163,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
     const defaultPagesStr = defaultPages as string[];
     const defaultApps: string[] = [];
     if (defaultPagesStr.includes('digital_menu')) defaultApps.push('digital_menu');
-    if (defaultPagesStr.includes('dawety')) defaultApps.push('dawety');
+    if (defaultPagesStr.includes('dawaty')) defaultApps.push('dawaty');
     if (defaultPagesStr.includes('cv_maker')) defaultApps.push('cv_maker');
     if (defaultPagesStr.includes('qr_me')) defaultApps.push('qr_me');
 
@@ -179,8 +180,8 @@ function TeamTab({ canManage }: { canManage: boolean }) {
       const exists = prev.assigned_apps.includes(appId);
       const nextApps = exists ? prev.assigned_apps.filter(a => a !== appId) : [...prev.assigned_apps, appId];
       // If toggled ON, ensure corresponding page is in permissions
-      let nextPerms = [...prev.permissions];
-      if (!exists && (appId === 'digital_menu' || appId === 'dawety' || appId === 'cv_maker' || appId === 'qr_me')) {
+      const nextPerms = [...prev.permissions];
+      if (!exists && (appId === 'digital_menu' || appId === 'dawaty' || appId === 'cv_maker' || appId === 'qr_me')) {
         if (!nextPerms.includes(appId as PageKey)) {
           nextPerms.push(appId as PageKey);
         }
@@ -202,19 +203,19 @@ function TeamTab({ canManage }: { canManage: boolean }) {
     setFormError(null);
 
     if (!formData.name.trim() || !formData.email.trim()) {
-      setFormError(locale === 'ar' ? 'يرجى إدخال الاسم والبريد الإلكتروني.' : 'Name and Email are required.');
+      setFormError(t('set.name_and_email_are_required'));
       return;
     }
 
     if (modalMode === 'create' && (!formData.password || formData.password.length < 6)) {
-      setFormError(locale === 'ar' ? 'كلمة المرور مطلوبة وتكون 6 أحرف على الأقل.' : 'Password is required (min 6 characters).');
+      setFormError(t('set.password_is_required_min_6'));
       return;
     }
 
     setSubmitting(true);
     try {
       if (modalMode === 'create') {
-        const res = await api.team.create({
+        await api.team.create({
           name: formData.name.trim(),
           email: formData.email.trim(),
           phone: formData.phone.trim() || undefined,
@@ -224,13 +225,13 @@ function TeamTab({ canManage }: { canManage: boolean }) {
           permissions: formData.permissions,
         });
         toast.success(
-          locale === 'ar' ? 'تمت إضافة الموظف بنجاح' : 'Team Member Created',
+          t('set.team_member_created'),
           formData.name
         );
         setModalOpen(false);
         load();
       } else if (editingId) {
-        const payload: any = {
+        const payload: Parameters<typeof api.team.update>[1] = {
           name: formData.name.trim(),
           email: formData.email.trim(),
           phone: formData.phone.trim() || undefined,
@@ -244,14 +245,14 @@ function TeamTab({ canManage }: { canManage: boolean }) {
         }
         await api.team.update(editingId, payload);
         toast.success(
-          locale === 'ar' ? 'تم تحديث بيانات وصلاحيات الموظف' : 'Team Member Updated',
+          t('set.team_member_updated'),
           formData.name
         );
         setModalOpen(false);
         load();
       }
-    } catch (err: any) {
-      setFormError(err?.message || (locale === 'ar' ? 'حدث خطأ أثناء حفظ البيانات.' : 'Failed to save team member.'));
+    } catch (err) {
+      setFormError(errorMessage(err, t('set.failed_to_save_team_member')));
     } finally {
       setSubmitting(false);
     }
@@ -259,25 +260,26 @@ function TeamTab({ canManage }: { canManage: boolean }) {
 
   const handleDelete = async (m: TeamMember) => {
     if (m.role === 'owner') {
-      toast.warning(locale === 'ar' ? 'لا يمكن حذف حساب المالك الرئيسي.' : 'Cannot delete the primary owner account.');
+      toast.warning(t('set.cannot_delete_the_primary_owner'));
       return;
     }
-    const confirmed = window.confirm(
-      locale === 'ar'
-        ? `هل أنت متأكد من رغبتك في حذف حساب "${m.name}"؟ سيتم إلغاء تعيين أي مطاعم أو عملاء منسوبين إليه وإعادتهم للمالك.`
-        : `Are you sure you want to delete "${m.name}"? Any assigned restaurants or clients will be reverted to the unassigned pool.`
-    );
+    const confirmed = await confirm({
+      title: t('set.delete_member_title'),
+      message: t('set.are_you_sure_you_want', { p0: m.name }),
+      confirmLabel: t('common.delete'),
+      tone: 'danger',
+    });
     if (!confirmed) return;
 
     try {
       await api.team.delete(m.id);
       toast.success(
-        locale === 'ar' ? 'تم حذف الحساب' : 'Member Deleted',
+        t('set.member_deleted'),
         m.name
       );
       setMembers(prev => prev.filter(x => x.id !== m.id));
-    } catch (err: any) {
-      toast.error('Error', err?.message || (locale === 'ar' ? 'فشل حذف الحساب.' : 'Failed to delete member.'));
+    } catch (err) {
+      toast.error(t('common.error'), errorMessage(err, t('set.failed_to_delete_member')));
     }
   };
 
@@ -289,26 +291,27 @@ function TeamTab({ canManage }: { canManage: boolean }) {
     return matchesSearch && matchesRole;
   });
 
-  if (error) return <ErrorState message={locale === 'ar' ? 'فشل تحميل بيانات فريق العمل.' : 'Failed to load team members.'} onRetry={load} />;
+  if (error) return <ErrorState message={t('set.failed_to_load_team_members')} onRetry={load} />;
   if (loading) return <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">{Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}</div>;
 
   return (
     <div>
+      {confirmDialog}
       {/* Header & Controls */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 mb-6">
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm font-semibold text-ink-300">
-            {locale === 'ar' ? `${members.length} عضو في فريق العمل` : `${members.length} team members`}
+            {t('set.p0_team_members', { p0: members.length })}
           </p>
           <div className="flex items-center gap-2">
             <div className="relative">
-              <Search className="w-4 h-4 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-ink-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder={locale === 'ar' ? 'بحث بالاسم أو البريد...' : 'Search by name or email...'}
-                className="input text-xs pl-9 pr-3 min-h-[42px] rounded-xl w-44 sm:w-60 bg-ink-950/80 border border-ink-800 focus:border-brand-500/50"
+                placeholder={t('set.search_by_name_or_email')}
+                className="input text-xs ps-9 pe-3 min-h-[42px] rounded-xl w-44 sm:w-60 bg-ink-950/80 border border-ink-800 focus:border-brand-500/50"
               />
             </div>
             <select
@@ -316,7 +319,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
               onChange={e => setRoleFilter(e.target.value)}
               className="input text-xs min-h-[42px] px-3 rounded-xl bg-ink-950/80 border border-ink-800 text-ink-300 cursor-pointer"
             >
-              <option value="all">{locale === 'ar' ? 'جميع الأدوار' : 'All Roles'}</option>
+              <option value="all">{t('set.all_roles')}</option>
               {ROLES.map(r => (
                 <option key={r.id} value={r.id}>{r.label}</option>
               ))}
@@ -330,12 +333,12 @@ function TeamTab({ canManage }: { canManage: boolean }) {
             className="btn-primary min-h-[42px] text-xs font-bold flex items-center justify-center gap-2 py-2 px-4 rounded-xl shadow-md shadow-brand-500/20 active:scale-95 transition-all cursor-pointer"
           >
             <UserPlus className="w-4 h-4" />
-            <span>{locale === 'ar' ? 'إضافة موظف جديد' : 'Add Employee'}</span>
+            <span>{t('set.add_employee')}</span>
           </button>
         ) : (
           <div className="flex items-center gap-2 text-xs text-ink-400 px-3.5 py-2 min-h-[42px] rounded-xl bg-ink-800/60 border border-ink-700/50">
             <Lock className="w-4 h-4 text-ink-400" />
-            <span>{locale === 'ar' ? 'فقط المالك يمكنه إدارة الفريق والصلاحيات' : 'Only the Owner can manage team'}</span>
+            <span>{t('set.only_the_owner_can_manage')}</span>
           </div>
         )}
       </div>
@@ -343,8 +346,8 @@ function TeamTab({ canManage }: { canManage: boolean }) {
       {/* Team Member Cards Grid */}
       {filteredMembers.length === 0 ? (
         <EmptyState
-          title={locale === 'ar' ? 'لا يوجد أعضاء مطابقين' : 'No team members found'}
-          message={locale === 'ar' ? 'جرب البحث بكلمة أخرى أو أضف موظفاً جديداً.' : 'Try a different search term or add an employee.'}
+          title={t('set.no_team_members_found')}
+          message={t('set.try_a_different_search_term')}
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -352,7 +355,6 @@ function TeamTab({ canManage }: { canManage: boolean }) {
             const isOwner = m.role === 'owner';
             const isActive = (m.status || 'active') === 'active';
             const apps = Array.isArray(m.assigned_apps) ? m.assigned_apps : [];
-            const perms = Array.isArray(m.permissions) ? m.permissions : [];
 
             return (
               <div key={m.id} className="card card-hover p-5 rounded-2xl flex flex-col justify-between gap-4 border border-ink-800/80 hover:border-ink-700/80 bg-ink-900/50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] hover:-translate-y-0.5 hover:shadow-lg transition-all duration-200">
@@ -405,7 +407,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                           : 'bg-danger-500/10 text-danger-400 border border-danger-500/20'
                       }`}>
                         <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-emerald-400' : 'bg-danger-400'}`} />
-                        {isActive ? (locale === 'ar' ? 'نشط' : 'Active') : (locale === 'ar' ? 'معطل' : 'Inactive')}
+                        {isActive ? (t('set.active')) : (t('set.inactive'))}
                       </span>
                     </div>
                   </div>
@@ -415,18 +417,18 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                     <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-ink-950/60 border border-ink-800/80">
                       <Store className="w-4 h-4 text-brand-400 shrink-0" />
                       <div className="min-w-0">
-                        <p className="text-3xs text-ink-400 uppercase font-semibold">{locale === 'ar' ? 'المطاعم المخصصة' : 'Assigned Restaurants'}</p>
+                        <p className="text-3xs text-ink-400 uppercase font-semibold">{t('set.assigned_restaurants')}</p>
                         <p className="text-xs font-bold text-ink-100 tabular-nums">
-                          {isOwner ? (locale === 'ar' ? 'الكل (مالك)' : 'All (Owner)') : `${m.assigned_restaurants_count || 0}`}
+                          {isOwner ? (t('set.all_owner')) : `${m.assigned_restaurants_count || 0}`}
                         </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-ink-950/60 border border-ink-800/80">
                       <Users className="w-4 h-4 text-sky-400 shrink-0" />
                       <div className="min-w-0">
-                        <p className="text-3xs text-ink-400 uppercase font-semibold">{locale === 'ar' ? 'العملاء المخصصون' : 'Assigned Clients'}</p>
+                        <p className="text-3xs text-ink-400 uppercase font-semibold">{t('set.assigned_clients')}</p>
                         <p className="text-xs font-bold text-ink-100 tabular-nums">
-                          {isOwner ? (locale === 'ar' ? 'الكل (مالك)' : 'All (Owner)') : `${m.assigned_users_count || 0}`}
+                          {isOwner ? (t('set.all_owner')) : `${m.assigned_users_count || 0}`}
                         </p>
                       </div>
                     </div>
@@ -435,15 +437,15 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                   {/* Apps & Permissions preview */}
                   <div className="mt-3 space-y-1.5">
                     <div className="flex items-center justify-between text-3xs text-ink-400">
-                      <span>{locale === 'ar' ? 'التطبيقات المصرح بها:' : 'Assigned Apps:'}</span>
+                      <span>{t('set.assigned_apps')}</span>
                       <span className="text-ink-300 font-medium">
-                        {isOwner ? (locale === 'ar' ? 'كافة التطبيقات' : 'All Apps') : (apps.length > 0 ? `${apps.length} تطبيقات` : (locale === 'ar' ? 'لا يوجد' : 'None'))}
+                        {isOwner ? (t('set.all_apps')) : (apps.length > 0 ? t('set.n_apps', { count: apps.length }) : (t('set.none')))}
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1">
                       {isOwner ? (
                         <span className="badge text-3xs rounded-lg bg-amber-500/10 text-amber-300 border border-amber-500/20">
-                          {locale === 'ar' ? 'وصول شامل لجميع الأنظمة' : 'Full Unrestricted Access'}
+                          {t('set.full_unrestricted_access')}
                         </span>
                       ) : apps.length > 0 ? (
                         apps.map(appId => {
@@ -455,7 +457,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                           );
                         })
                       ) : (
-                        <span className="text-3xs text-ink-500 italic">{locale === 'ar' ? 'لم يتم ربط أي تطبيقات' : 'No apps assigned'}</span>
+                        <span className="text-3xs text-ink-500 italic">{t('set.no_apps_assigned')}</span>
                       )}
                     </div>
                   </div>
@@ -464,7 +466,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                 {/* Bottom Row: Actions */}
                 <div className="flex items-center justify-between pt-3 border-t border-ink-800/60 mt-1">
                   <span className="text-3xs text-ink-500">
-                    {m.last_active ? `${locale === 'ar' ? 'آخر نشاط' : 'Active'} ${timeAgo(m.last_active, locale)}` : ''}
+                    {m.last_active ? `${t('set.active_2')} ${timeAgo(m.last_active, locale)}` : ''}
                   </span>
 
                   {canManage && (
@@ -472,17 +474,18 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                       <button
                         onClick={() => openEditModal(m)}
                         className="px-3 py-1.5 min-h-[36px] text-xs font-semibold rounded-xl text-ink-200 hover:text-white bg-ink-800/90 hover:bg-ink-700/90 border border-ink-700/80 transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
-                        title={locale === 'ar' ? 'تعديل البيانات والصلاحيات' : 'Edit details & permissions'}
+                        title={t('set.edit_details_permissions')}
                       >
                         <Edit2 className="w-3.5 h-3.5 text-brand-400" />
-                        <span>{locale === 'ar' ? 'تعديل' : 'Edit'}</span>
+                        <span>{t('set.edit')}</span>
                       </button>
 
                       {!isOwner && (
                         <button
                           onClick={() => handleDelete(m)}
                           className="w-9 h-9 flex items-center justify-center text-ink-400 hover:text-danger-400 hover:bg-danger-500/10 rounded-xl transition-all active:scale-90 border border-transparent hover:border-danger-500/20 cursor-pointer"
-                          title={locale === 'ar' ? 'حذف الحساب' : 'Delete Account'}
+                          title={t('set.delete_account')}
+                          aria-label={t('set.delete_account')}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -506,13 +509,14 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                 <Shield className="w-5 h-5 text-brand-400" />
                 <span>
                   {modalMode === 'create'
-                    ? (locale === 'ar' ? 'إضافة موظف جديد وتحديد صلاحياته' : 'Add Employee & Assign Permissions')
-                    : (locale === 'ar' ? 'تعديل بيانات وصلاحيات الموظف' : 'Edit Employee & Permissions')}
+                    ? (t('set.add_employee_assign_permissions'))
+                    : (t('set.edit_employee_permissions'))}
                 </span>
               </h3>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
+                aria-label={t('common.close')}
                 className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-400 hover:text-ink-200 hover:bg-ink-800/60 transition active:scale-90 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -531,13 +535,13 @@ function TeamTab({ canManage }: { canManage: boolean }) {
               <div className="space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-brand-400 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" />
-                  <span>{locale === 'ar' ? 'البيانات الشخصية وبيانات الدخول' : 'Personal & Login Credentials'}</span>
+                  <span>{t('set.personal_login_credentials')}</span>
                 </h4>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                      {locale === 'ar' ? 'الاسم الكامل *' : 'Full Name *'}
+                      {t('set.full_name')}
                     </label>
                     <input
                       type="text"
@@ -551,7 +555,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
 
                   <div>
                     <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                      {locale === 'ar' ? 'البريد الإلكتروني *' : 'Email Address *'}
+                      {t('set.email_address')}
                     </label>
                     <input
                       type="email"
@@ -565,7 +569,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
 
                   <div>
                     <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                      {locale === 'ar' ? 'رقم الهاتف' : 'Phone Number'}
+                      {t('set.phone_number')}
                     </label>
                     <input
                       type="tel"
@@ -579,22 +583,22 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                   <div>
                     <label className="block text-2xs font-semibold text-ink-300 mb-1">
                       {modalMode === 'create'
-                        ? (locale === 'ar' ? 'كلمة المرور * (للدخول للداش بورد والتطبيق)' : 'Password * (for Dashboard & Apps)')
-                        : (locale === 'ar' ? 'كلمة مرور جديدة (اتركه فارغاً للإبقاء على الحالية)' : 'New Password (leave empty to keep current)')}
+                        ? (t('set.password_for_dashboard_apps'))
+                        : (t('set.new_password_leave_empty_to'))}
                     </label>
                     <input
                       type="password"
                       required={modalMode === 'create'}
                       value={formData.password}
                       onChange={e => setFormData({ ...formData, password: e.target.value })}
-                      placeholder={modalMode === 'create' ? '••••••••' : (locale === 'ar' ? 'بدون تغيير' : 'Unchanged')}
+                      placeholder={modalMode === 'create' ? '••••••••' : (t('set.unchanged'))}
                       className="input w-full min-h-[42px] rounded-xl text-xs"
                     />
                   </div>
 
                   <div>
                     <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                      {locale === 'ar' ? 'الدور الوظيفي' : 'Role'}
+                      {t('set.role')}
                     </label>
                     <select
                       value={formData.role}
@@ -605,26 +609,26 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                       }}
                       className="input w-full min-h-[42px] rounded-xl text-xs bg-ink-950 cursor-pointer"
                     >
-                      <option value="employee">{locale === 'ar' ? 'موظف تشغيل (Employee)' : 'Employee (Operations)'}</option>
-                      <option value="sales">{locale === 'ar' ? 'مسؤول مبيعات وعملاء (Sales)' : 'Sales & Clients'}</option>
-                      <option value="support">{locale === 'ar' ? 'دعم فني وطلبات (Support)' : 'Support Specialist'}</option>
-                      <option value="finance">{locale === 'ar' ? 'مالية ومدفوعات (Finance)' : 'Finance Manager'}</option>
-                      <option value="admin">{locale === 'ar' ? 'مدير عام (Admin)' : 'General Administrator'}</option>
+                      <option value="employee">{t('set.employee_operations')}</option>
+                      <option value="sales">{t('set.sales_clients')}</option>
+                      <option value="support">{t('set.support_specialist')}</option>
+                      <option value="finance">{t('set.finance_manager')}</option>
+                      <option value="admin">{t('set.general_administrator')}</option>
                     </select>
                   </div>
 
                   {modalMode === 'edit' && (
                     <div>
                       <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                        {locale === 'ar' ? 'حالة الحساب' : 'Account Status'}
+                        {t('set.account_status')}
                       </label>
                       <select
                         value={formData.status}
-                        onChange={e => setFormData({ ...formData, status: e.target.value as any })}
+                        onChange={e => setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })}
                         className="input w-full min-h-[42px] rounded-xl text-xs bg-ink-950 cursor-pointer"
                       >
-                        <option value="active">{locale === 'ar' ? 'نشط (مسموح بالدخول)' : 'Active (Login allowed)'}</option>
-                        <option value="inactive">{locale === 'ar' ? 'معطل (موقوف مؤقتاً)' : 'Inactive (Suspended)'}</option>
+                        <option value="active">{t('set.active_login_allowed')}</option>
+                        <option value="inactive">{t('set.inactive_suspended')}</option>
                       </select>
                     </div>
                   )}
@@ -636,7 +640,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-brand-400 flex items-center gap-1.5">
                     <Store className="w-3.5 h-3.5" />
-                    <span>{locale === 'ar' ? 'التطبيقات المسموح للموظف بإدارتها' : 'Permitted Applications'}</span>
+                    <span>{t('set.permitted_applications')}</span>
                   </h4>
                   <div className="flex items-center gap-2">
                     <button
@@ -644,7 +648,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                       onClick={() => setFormData(prev => ({ ...prev, assigned_apps: ALL_APPS.map(a => a.id) }))}
                       className="text-3xs text-brand-400 hover:text-brand-300 font-semibold cursor-pointer"
                     >
-                      {locale === 'ar' ? 'تحديد الكل' : 'Select All'}
+                      {t('set.select_all')}
                     </button>
                     <span className="text-ink-600">|</span>
                     <button
@@ -652,7 +656,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                       onClick={() => setFormData(prev => ({ ...prev, assigned_apps: [] }))}
                       className="text-3xs text-ink-400 hover:text-ink-200 cursor-pointer"
                     >
-                      {locale === 'ar' ? 'إلغاء التحديد' : 'Clear'}
+                      {t('set.clear')}
                     </button>
                   </div>
                 </div>
@@ -688,12 +692,10 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-brand-400 flex items-center gap-1.5">
                       <Key className="w-3.5 h-3.5" />
-                      <span>{locale === 'ar' ? 'صفحات الداش بورد المصرح بفتحها' : 'Allowed Dashboard Pages'}</span>
+                      <span>{t('set.allowed_dashboard_pages')}</span>
                     </h4>
                     <p className="text-3xs text-ink-400 mt-0.5">
-                      {locale === 'ar'
-                        ? 'الموظف سيرى فقط الصفحات المحددة في القائمة الجانبية ولن يتمكن من فتح غيرها.'
-                        : 'Staff will only see these pages in the navigation sidebar.'}
+                      {t('set.staff_will_only_see_these')}
                     </p>
                   </div>
 
@@ -703,7 +705,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                       onClick={() => setFormData(prev => ({ ...prev, permissions: ALL_PAGES.map(p => p.key) }))}
                       className="text-3xs text-brand-400 hover:text-brand-300 font-semibold cursor-pointer"
                     >
-                      {locale === 'ar' ? 'تحديد الكل' : 'Select All'}
+                      {t('set.select_all')}
                     </button>
                     <span className="text-ink-600">|</span>
                     <button
@@ -711,7 +713,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                       onClick={() => setFormData(prev => ({ ...prev, permissions: ['overview'] }))}
                       className="text-3xs text-ink-400 hover:text-ink-200 cursor-pointer"
                     >
-                      {locale === 'ar' ? 'الافتراضي فقط' : 'Overview only'}
+                      {t('set.overview_only')}
                     </button>
                   </div>
                 </div>
@@ -751,7 +753,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                   onClick={() => setModalOpen(false)}
                   className="px-4 py-2 min-h-[42px] text-xs font-semibold rounded-xl text-ink-300 hover:bg-ink-800 transition active:scale-95 cursor-pointer"
                 >
-                  {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+                  {t('set.cancel')}
                 </button>
 
                 <button
@@ -762,12 +764,12 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                   {submitting ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>{locale === 'ar' ? 'جاري الحفظ...' : 'Saving...'}</span>
+                      <span>{t('set.saving_2')}</span>
                     </>
                   ) : (
                     <>
                       <Save className="w-4 h-4" />
-                      <span>{modalMode === 'create' ? (locale === 'ar' ? 'إنشاء حساب الموظف' : 'Create Account') : (locale === 'ar' ? 'حفظ التعديلات' : 'Save Changes')}</span>
+                      <span>{modalMode === 'create' ? (t('set.create_account')) : (t('set.save_changes'))}</span>
                     </>
                   )}
                 </button>
@@ -866,7 +868,7 @@ function HealthTab() {
       setSecondsAgo(0);
       setError(false);
     } catch (err) {
-      console.error('Failed to fetch server metrics:', err);
+      if (import.meta.env.DEV) console.debug('server metrics failed', err);
       if (!metrics) setError(true);
     } finally {
       setLoading(false);
@@ -895,7 +897,7 @@ function HealthTab() {
   }, [lastUpdated]);
 
   if (error && !metrics) {
-    return <ErrorState message={isRTL ? "تعذر الاتصال بمركز القياسات الحية للخادم." : "Failed to load live server telemetry."} onRetry={() => loadData(true)} />;
+    return <ErrorState message={t('set.failed_to_load_live_server')} onRetry={() => loadData(true)} />;
   }
 
   if (loading && !metrics) {
@@ -935,7 +937,7 @@ function HealthTab() {
     <div className="space-y-6">
       {/* Top Telemetry Header Bar */}
       <div className="card p-6 rounded-2xl bg-gradient-to-r from-ink-950 via-ink-900 to-ink-950 border border-ink-800/80 shadow-xl relative overflow-hidden shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-brand-500/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute top-0 end-0 w-96 h-96 bg-brand-500/5 rounded-full blur-3xl pointer-events-none" />
         
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative z-10">
           <div className="flex items-center gap-4">
@@ -945,10 +947,10 @@ function HealthTab() {
             <div>
               <div className="flex items-center gap-2.5">
                 <h2 className="text-base font-bold text-ink-100">
-                  {isRTL ? 'مركز مراقبة الخادم والعتاد الحي' : 'Live Server & Hardware Telemetry'}
+                  {t('set.live_server_hardware_telemetry')}
                 </h2>
                 <span className={`badge px-2.5 py-0.5 text-xs font-semibold rounded-full border ${stressColor}`}>
-                  <span className="w-2 h-2 rounded-full bg-current animate-pulse mr-1" />
+                  <span className="w-2 h-2 rounded-full bg-current animate-pulse me-1" />
                   {isRTL ? metrics?.stress_status_ar : metrics?.stress_status_en}
                 </span>
               </div>
@@ -960,7 +962,7 @@ function HealthTab() {
                 <span>Laravel {metrics?.system.laravel_version}</span>
                 <span>•</span>
                 <span className="text-ink-300 font-medium">
-                  {isRTL ? `جاهزية الخادم: ${metrics?.system.uptime_human}` : `Uptime: ${metrics?.system.uptime_human}`}
+                  {t('set.uptime_p0', { p0: metrics?.system.uptime_human ?? '—' })}
                 </span>
               </p>
             </div>
@@ -977,9 +979,7 @@ function HealthTab() {
             >
               <span className={`w-2 h-2 rounded-full ${autoRefresh ? 'bg-brand-400 animate-ping' : 'bg-ink-600'}`} />
               <span>
-                {isRTL 
-                  ? (autoRefresh ? 'تحديث تلقائي: نشط (15ث)' : 'تحديث تلقائي: متوقف') 
-                  : (autoRefresh ? 'Auto-Refresh: ON (15s)' : 'Auto-Refresh: OFF')}
+                {autoRefresh ? t('set.auto_refresh_on') : t('set.auto_refresh_off')}
               </span>
             </button>
 
@@ -987,15 +987,15 @@ function HealthTab() {
               onClick={() => loadData(true)}
               disabled={refreshing}
               className="btn-secondary min-h-[42px] text-xs font-semibold flex items-center gap-2 py-2 px-4 rounded-xl active:scale-95 transition-all cursor-pointer shadow-sm"
-              title={isRTL ? 'تحديث فوري للبيانات' : 'Refresh Telemetry'}
+              title={t('set.refresh_telemetry')}
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-brand-400' : ''}`} />
-              <span>{isRTL ? 'تحديث القياسات' : 'Refresh'}</span>
+              <span>{t('set.refresh')}</span>
             </button>
 
             {lastUpdated && (
               <span className="text-2xs text-ink-500 whitespace-nowrap font-mono px-1">
-                {isRTL ? `منذ ${secondsAgo} ثانية` : `${secondsAgo}s ago`}
+                {t('set.secondsago_s_ago', { secondsAgo })}
               </span>
             )}
           </div>
@@ -1006,7 +1006,7 @@ function HealthTab() {
           <div className="flex items-center justify-between text-xs mb-2">
             <span className="text-ink-400 font-semibold flex items-center gap-1.5">
               <Gauge className="w-4 h-4 text-brand-400" />
-              {isRTL ? 'مؤشر الضغط الكلي على موارد الخادم (Overall Stress Gauge)' : 'Overall Server Load & Stress Gauge'}
+              {t('set.overall_server_load_stress_gauge')}
             </span>
             <span className="font-mono font-bold text-ink-100 text-sm">
               {metrics?.stress_score}%
@@ -1049,10 +1049,10 @@ function HealthTab() {
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold text-ink-400 flex items-center gap-1.5">
               <Cpu className="w-4 h-4 text-brand-400" />
-              {isRTL ? 'المعالج (CPU)' : 'CPU Compute'}
+              {t('set.cpu_compute')}
             </span>
             <span className="badge bg-ink-800/80 text-ink-300 text-2xs px-2 py-0.5 rounded-lg">
-              {metrics?.cpu.cores} {isRTL ? 'أنوية' : 'Cores'}
+              {metrics?.cpu.cores} {t('set.cores')}
             </span>
           </div>
 
@@ -1061,7 +1061,7 @@ function HealthTab() {
               {metrics?.cpu.usage_percent}%
             </span>
             <span className="text-2xs text-ink-400 font-medium">
-              {isRTL ? 'الاستهلاك الفعلي' : 'Current Usage'}
+              {t('set.current_usage')}
             </span>
           </div>
 
@@ -1093,7 +1093,7 @@ function HealthTab() {
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold text-ink-400 flex items-center gap-1.5">
               <Zap className="w-4 h-4 text-purple-400" />
-              {isRTL ? 'الذاكرة (RAM)' : 'System Memory'}
+              {t('set.system_memory')}
             </span>
             <span className="badge bg-ink-800/80 text-ink-300 text-2xs px-2 py-0.5 rounded-lg">
               {metrics?.memory.total_formatted} Total
@@ -1105,7 +1105,7 @@ function HealthTab() {
               {metrics?.memory.usage_percent}%
             </span>
             <span className="text-2xs text-ink-400 font-medium">
-              {metrics?.memory.used_formatted} {isRTL ? 'مستخدم' : 'Used'}
+              {metrics?.memory.used_formatted} {t('set.used')}
             </span>
           </div>
 
@@ -1118,7 +1118,7 @@ function HealthTab() {
 
           <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-ink-800/60 text-xs">
             <div className="p-2 rounded-xl bg-ink-950/40 border border-ink-800/60">
-              <p className="text-3xs text-ink-500 font-semibold">{isRTL ? 'الذاكرة المتاحة' : 'Free Memory'}</p>
+              <p className="text-3xs text-ink-500 font-semibold">{t('set.free_memory')}</p>
               <p className="font-mono font-bold text-ink-200">{metrics?.memory.free_formatted}</p>
             </div>
             <div className="p-2 rounded-xl bg-ink-950/40 border border-ink-800/60">
@@ -1135,7 +1135,7 @@ function HealthTab() {
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold text-ink-400 flex items-center gap-1.5">
               <HardDrive className="w-4 h-4 text-amber-400" />
-              {isRTL ? 'مساحة القرص (SSD)' : 'Storage / Disk'}
+              {t('set.storage_disk')}
             </span>
             <span className="badge bg-ink-800/80 text-ink-300 text-2xs px-2 py-0.5 rounded-lg">
               {metrics?.storage.total_formatted} Total
@@ -1147,7 +1147,7 @@ function HealthTab() {
               {metrics?.storage.usage_percent}%
             </span>
             <span className="text-2xs text-ink-400 font-medium">
-              {metrics?.storage.used_formatted} {isRTL ? 'مشغول' : 'Used'}
+              {metrics?.storage.used_formatted} {t('set.used_2')}
             </span>
           </div>
 
@@ -1160,11 +1160,11 @@ function HealthTab() {
 
           <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-ink-800/60 text-xs">
             <div className="p-2 rounded-xl bg-ink-950/40 border border-ink-800/60">
-              <p className="text-3xs text-ink-500 font-semibold">{isRTL ? 'المساحة الفارغة' : 'Free Storage'}</p>
+              <p className="text-3xs text-ink-500 font-semibold">{t('set.free_storage')}</p>
               <p className="font-mono font-bold text-ink-200">{metrics?.storage.free_formatted}</p>
             </div>
             <div className="p-2 rounded-xl bg-ink-950/40 border border-ink-800/60">
-              <p className="text-3xs text-ink-500 font-semibold">{isRTL ? 'مجلد المرفقات' : 'Uploads Size'}</p>
+              <p className="text-3xs text-ink-500 font-semibold">{t('set.uploads_size')}</p>
               <p className="font-mono font-bold text-ink-200">{metrics?.storage.uploads_formatted}</p>
             </div>
           </div>
@@ -1175,7 +1175,7 @@ function HealthTab() {
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold text-ink-400 flex items-center gap-1.5">
               <Database className="w-4 h-4 text-cyan-400" />
-              {isRTL ? 'قاعدة البيانات' : 'Database Engine'}
+              {t('set.database_engine')}
             </span>
             <span className="badge bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-2xs px-2 py-0.5 rounded-lg uppercase font-mono font-bold">
               {metrics?.database.driver}
@@ -1188,7 +1188,7 @@ function HealthTab() {
               {metrics?.database.ping_ms} ms
             </span>
             <span className="text-2xs text-ink-400 font-medium">
-              {isRTL ? 'زمن الاستجابة (Ping)' : 'Query Latency'}
+              {t('set.query_latency')}
             </span>
           </div>
 
@@ -1198,13 +1198,13 @@ function HealthTab() {
 
           <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-ink-800/60 text-xs">
             <div className="p-2 rounded-xl bg-ink-950/40 border border-ink-800/60">
-              <p className="text-3xs text-ink-500 font-semibold">{isRTL ? 'الحالة الحالية' : 'Engine State'}</p>
+              <p className="text-3xs text-ink-500 font-semibold">{t('set.engine_state')}</p>
               <p className="font-bold text-emerald-400">
-                {metrics?.database.connected ? (isRTL ? 'متصل بنجاح ✓' : 'Online & Active') : 'Disconnected'}
+                {metrics?.database.connected ? (t('set.online_active')) : 'Disconnected'}
               </p>
             </div>
             <div className="p-2 rounded-xl bg-ink-950/40 border border-ink-800/60">
-              <p className="text-3xs text-ink-500 font-semibold">{isRTL ? 'حجم البيانات' : 'Database Size'}</p>
+              <p className="text-3xs text-ink-500 font-semibold">{t('set.database_size')}</p>
               <p className="font-mono font-bold text-ink-200">{metrics?.database.size_formatted}</p>
             </div>
           </div>
@@ -1216,10 +1216,10 @@ function HealthTab() {
         <div className="flex items-center justify-between mb-3.5">
           <h3 className="text-sm font-bold text-ink-100 flex items-center gap-2">
             <Activity className="w-4 h-4 text-brand-400" />
-            <span>{isRTL ? 'حالة التطبيقات والخدمات السحابية المتصلة' : 'Connected Applications & Microservices Status'}</span>
+            <span>{t('set.connected_applications_microservices_status')}</span>
           </h3>
           <span className="text-2xs text-ink-400">
-            {isRTL ? 'فحص دوري لحالة استجابة الـ API وبوابة الرسائل' : 'Live health probes for APIs & SMS Gateway'}
+            {t('set.live_health_probes_for_apis')}
           </span>
         </div>
 
@@ -1241,20 +1241,20 @@ function HealthTab() {
                   </div>
                 </div>
                 <span className={`badge text-2xs px-2.5 py-0.5 rounded-full ${s.reachable ? 'bg-success-500/15 text-success-400 border border-success-500/30' : 'bg-danger-500/15 text-danger-400 border border-danger-500/30'}`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${s.reachable ? 'bg-success-400 animate-pulse' : 'bg-danger-400'} mr-1.5`} />
-                  {s.reachable ? (isRTL ? 'متصل' : 'Operational') : (isRTL ? 'متوقف' : 'Offline')}
+                  <span className={`w-1.5 h-1.5 rounded-full ${s.reachable ? 'bg-success-400 animate-pulse' : 'bg-danger-400'} me-1.5`} />
+                  {s.reachable ? (t('set.operational')) : (t('set.offline'))}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 bg-ink-900/60 rounded-xl p-3 border border-ink-800/80 text-xs">
                 <div>
-                  <p className="text-3xs text-ink-500 uppercase font-semibold">{isRTL ? 'زمن الاستجابة' : 'Latency'}</p>
+                  <p className="text-3xs text-ink-500 uppercase font-semibold">{t('set.latency')}</p>
                   <p className="font-mono font-bold text-ink-200 mt-0.5">
                     {s.latency_ms} ms
                   </p>
                 </div>
                 <div>
-                  <p className="text-3xs text-ink-500 uppercase font-semibold">{isRTL ? 'آخر فحص' : 'Last Sync'}</p>
+                  <p className="text-3xs text-ink-500 uppercase font-semibold">{t('set.last_sync')}</p>
                   <p className="text-xs text-ink-300 font-medium mt-0.5">
                     {timeAgo(s.last_sync, locale)}
                   </p>
@@ -1269,7 +1269,7 @@ function HealthTab() {
       <div className="card p-6 rounded-2xl border border-ink-800/80 bg-ink-900/40 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
         <h4 className="text-xs font-bold uppercase tracking-wider text-ink-400 mb-3.5 flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span>{isRTL ? 'المواصفات التقنية وبيئة التشغيل السحابية' : 'Cloud Infrastructure & Runtime Specs'}</span>
+          <span>{t('set.cloud_infrastructure_runtime_specs')}</span>
         </h4>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
           <div className="p-3.5 rounded-xl bg-ink-950/60 border border-ink-800/80">
@@ -1315,141 +1315,192 @@ function HealthTab() {
   );
 }
 
+type GeneralForm = {
+  dashboard_name: string;
+  timezone: string;
+  currency: string;
+  email_notifications: boolean;
+  auto_refresh_seconds: number;
+  global_kill_switch: boolean;
+  vodafone_cash_number: string;
+  vodafone_cash_link: string;
+  instapay_address: string;
+  instapay_link: string;
+};
+
+const GENERAL_DEFAULTS: GeneralForm = {
+  dashboard_name: 'Ouonex Dashboard',
+  timezone: 'Africa/Cairo',
+  currency: 'EGP',
+  email_notifications: true,
+  auto_refresh_seconds: 30,
+  global_kill_switch: false,
+  vodafone_cash_number: '',
+  vodafone_cash_link: '',
+  instapay_address: '',
+  instapay_link: '',
+};
+
+/** Keys whose effective value can be forced by the kill switch (shown in the banner). */
+const KILL_SWITCH_WATCHED = [
+  'menu_free_mode', 'dawety_free_mode', 'dawaty_free_mode', 'cv_free_mode', 'qr_me_free_mode',
+  'menu_price_monthly', 'menu_price_yearly', 'cv_price_single', 'cv_price_subscription', 'dawaty_invitation_price',
+];
+
 function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
   const toast = useToast();
-  const { t, locale } = useLocale();
-  const [form, setForm] = useState({
-    dashboard_name: 'Ouonex Dashboard',
-    timezone: 'Africa/Cairo',
-    currency: 'EGP',
-    email_notifications: true,
-    auto_refresh_seconds: 30,
-    global_emergency_free_mode: false,
-    menu_price_monthly: 100,
-    menu_price_yearly: 1000,
-    menu_free_mode: false,
-    dawaty_invitation_price: 150,
-    dawaty_free_mode: false,
-    cv_price_single: 25,
-    cv_price_subscription: 120,
-    cv_free_mode: false,
-    qr_me_vip_price: 15,
-    qr_me_free_mode: true,
-    vodafone_cash_number: '01019603225',
-    vodafone_cash_link: 'http://vf.eg/vfcash?id=mt&qrId=LANXrg',
-    instapay_address: 'ouonex@instapay',
-    instapay_link: 'https://ipn.eg/S/mahmoudeosama/instapay/7gXQWO',
-    qr_me_app_store_url: '',
-    qr_me_play_store_url: '',
-    menu_app_store_url: '',
-    menu_play_store_url: '',
-    dawaty_app_store_url: '',
-    dawaty_play_store_url: '',
-    cv_maker_app_store_url: '',
-    cv_maker_play_store_url: '',
-    cv_app_store_url: '',
-    cv_play_store_url: '',
-    // ── Version Control per app ──
-    cv_maker_latest_version: '1.0.0',
-    cv_maker_min_version: '1.0.0',
-    cv_maker_force_update: false,
-    cv_maker_update_title_ar: 'تحديث جديد متوفر!',
-    cv_maker_update_message_ar: 'يرجى التحديث للحصول على أفضل تجربة.',
-    dawety_latest_version: '1.0.0',
-    dawety_min_version: '1.0.0',
-    dawety_force_update: false,
-    dawety_update_title_ar: 'تحديث جديد متوفر!',
-    dawety_update_message_ar: 'يرجى التحديث للحصول على أفضل تجربة.',
-    menu_latest_version: '1.0.0',
-    menu_min_version: '1.0.0',
-    menu_force_update: false,
-    menu_update_title_ar: 'تحديث جديد متوفر!',
-    menu_update_message_ar: 'يرجى التحديث للحصول على أفضل تجربة.',
-    qr_me_latest_version: '1.0.0',
-    qr_me_min_version: '1.0.0',
-    qr_me_force_update: false,
-    qr_me_update_title_ar: 'تحديث جديد متوفر!',
-    qr_me_update_message_ar: 'يرجى التحديث للحصول على أفضل تجربة.',
-  });
+  const { t } = useLocale();
+  // C11: the form holds only stored `data`; `effective` is used for the kill-switch banner.
+  const [form, setForm] = useState<GeneralForm>(GENERAL_DEFAULTS);
+  const [stored, setStored] = useState<Record<string, unknown>>({});
+  const [effective, setEffective] = useState<Record<string, unknown>>({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isLoadedRef = useRef(false);
+  // Only changed keys are POSTed (the server merges), so defaults/effective values are never written.
+  const pendingRef = useRef<Record<string, unknown>>({});
 
-  useEffect(() => {
-    api.settings.get().then(res => {
-      setForm(prev => ({
-        ...prev,
-        ...res,
-        cv_maker_app_store_url: res.cv_maker_app_store_url || res.cv_app_store_url || '',
-        cv_maker_play_store_url: res.cv_maker_play_store_url || res.cv_play_store_url || '',
-      }));
+  const load = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
+    isLoadedRef.current = false;
+    api.settings.get().then(({ data, effective: eff }) => {
+      setStored(data);
+      setEffective(eff);
+      setForm({
+        dashboard_name: String(data.dashboard_name ?? GENERAL_DEFAULTS.dashboard_name),
+        timezone: String(data.timezone ?? GENERAL_DEFAULTS.timezone),
+        currency: String(data.currency ?? GENERAL_DEFAULTS.currency),
+        email_notifications: data.email_notifications === undefined ? true : !!data.email_notifications,
+        auto_refresh_seconds: Number(data.auto_refresh_seconds ?? 30) || 30,
+        global_kill_switch: !!(data.global_kill_switch ?? data.global_emergency_free_mode),
+        vodafone_cash_number: String(data.vodafone_cash_number ?? ''),
+        vodafone_cash_link: String(data.vodafone_cash_link ?? ''),
+        instapay_address: String(data.instapay_address ?? ''),
+        instapay_link: String(data.instapay_link ?? ''),
+      });
       setLoading(false);
       setTimeout(() => {
         isLoadedRef.current = true;
       }, 400);
-    }).catch(() => {
+    }).catch(err => {
+      setLoadError(errorMessage(err, t('set.load_failed')));
       setLoading(false);
     });
-  }, []);
+  }, [t]);
 
-  const saveSettingsPayload = async (data: typeof form, showToast = false) => {
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const flush = async (showToast = false) => {
+    const payload = pendingRef.current;
+    if (Object.keys(payload).length === 0) {
+      if (showToast) toast.success(t('common.save'), t('set.saved_desc'));
+      return;
+    }
+    pendingRef.current = {};
     setAutoSaveStatus('saving');
     setSaving(true);
     try {
-      await api.settings.save(data);
+      await api.settings.save(payload);
+      setStored(prev => ({ ...prev, ...payload }));
       setAutoSaveStatus('saved');
-      if (showToast) {
-        toast.success(t('common.save'), 'تم تطبيق وحفظ الإعدادات تلقائياً بنجاح');
-      }
+      if (showToast) toast.success(t('common.save'), t('set.saved_desc'));
+      api.settings.get().then(r => setEffective(r.effective)).catch(() => {
+        // Display-only refresh of the kill-switch banner; the save already succeeded.
+      });
       setTimeout(() => {
         setAutoSaveStatus(prev => prev === 'saved' ? 'idle' : prev);
       }, 3000);
-    } catch {
+    } catch (err) {
+      pendingRef.current = { ...payload, ...pendingRef.current };
       setAutoSaveStatus('error');
-      toast.error('Save failed', 'Could not save settings. Please try again.');
+      toast.error(t('set.save_failed'), errorMessage(err, t('set.save_failed_desc')));
     } finally {
       setSaving(false);
     }
   };
 
-  const handleToggle = (key: keyof typeof form, explicitValue?: any) => {
-    setForm(prev => {
-      const nextVal = explicitValue !== undefined ? explicitValue : !prev[key];
-      const next = { ...prev, [key]: nextVal };
-      saveSettingsPayload(next, true);
-      return next;
-    });
+  /** Maps form keys to the stored keys (kill switch writes the C4 key and its legacy alias). */
+  const toStored = (key: keyof GeneralForm, val: unknown): Record<string, unknown> =>
+    key === 'global_kill_switch' ? { global_kill_switch: val, global_emergency_free_mode: val } : { [key]: val };
+
+  const queue = (key: keyof GeneralForm, val: GeneralForm[keyof GeneralForm], immediate: boolean) => {
+    setForm(prev => ({ ...prev, [key]: val }));
+    pendingRef.current = { ...pendingRef.current, ...toStored(key, val) };
+    if (!isLoadedRef.current) return;
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    if (immediate) {
+      flush(true);
+    } else {
+      setAutoSaveStatus('saving');
+      debounceTimerRef.current = setTimeout(() => { flush(false); }, 1000);
+    }
   };
 
-  const updateField = (key: keyof typeof form, val: any) => {
-    setForm(prev => {
-      const next = { ...prev, [key]: val };
-      if (key === 'cv_maker_app_store_url') (next as any).cv_app_store_url = val;
-      if (key === 'cv_maker_play_store_url') (next as any).cv_play_store_url = val;
-      if (isLoadedRef.current) {
-        setAutoSaveStatus('saving');
-        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = setTimeout(() => {
-          saveSettingsPayload(next, false);
-        }, 1000);
-      }
-      return next;
-    });
+  const handleToggle = (key: 'global_kill_switch' | 'email_notifications') => {
+    queue(key, !form[key], true);
+  };
+
+  const updateField = <K extends keyof GeneralForm>(key: K, val: GeneralForm[K]) => {
+    queue(key, val, false);
   };
 
   const handleSave = async () => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-    await saveSettingsPayload(form, true);
+    await flush(true);
   };
 
   if (loading) {
     return <div className="text-sm text-ink-400">{t('common.loading')}</div>;
   }
+  if (loadError) {
+    return <ErrorState message={loadError} onRetry={load} />;
+  }
+
+  const killActive = form.global_kill_switch || !!(effective.global_kill_switch ?? effective.global_emergency_free_mode);
+  const forcedRows = KILL_SWITCH_WATCHED
+    .filter(k => k in effective && JSON.stringify(effective[k]) !== JSON.stringify(stored[k]))
+    .map(k => ({ key: k, stored: stored[k] === undefined ? '—' : String(stored[k]), effective: String(effective[k]) }));
 
   return (
     <div className="max-w-2xl space-y-6">
+      {/* C11: kill switch is forcing effective values; the stored values are untouched. */}
+      {(killActive || forcedRows.length > 0) && (
+        <div role="status" className="p-4 rounded-2xl bg-rose-950/40 border border-rose-500/50 text-rose-200 space-y-2">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+            <div className="text-xs space-y-1">
+              <p className="font-bold">{t('set.kill_banner_title')}</p>
+              <p className="text-rose-300/80">{t('set.kill_banner_desc')}</p>
+            </div>
+          </div>
+          {forcedRows.length > 0 && (
+            <ul className="ps-8 space-y-0.5 text-2xs font-mono text-rose-200/90" dir="ltr">
+              {forcedRows.map(r => (
+                <li key={r.key}>{t('set.kill_banner_row', { key: r.key, stored: r.stored, effective: r.effective })}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* Per-app prices, free modes, maintenance and payment methods live in each app's Settings tab. */}
+      {onNavigate && (
+        <div className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-ink-900/60 border border-ink-800 text-xs">
+          <span className="text-ink-300">{t('set.per_app_hint')}</span>
+          {(['digital_menu', 'dawaty', 'cv_maker', 'qr_me'] as const).map(p => (
+            <button key={p} type="button" onClick={() => onNavigate(p)} className="px-2.5 py-1 rounded-lg bg-ink-800 hover:bg-ink-700 text-brand-300 border border-ink-700">
+              {t(`nav.${p}`)}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Auto-save notification banner */}
       <div className="flex items-center justify-between p-4 rounded-2xl bg-ink-900/60 border border-ink-800 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
         <div className="flex items-center gap-3">
@@ -1457,24 +1508,24 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
             <Zap className="w-4 h-4" />
           </div>
           <span className="text-xs text-ink-300 font-medium">
-            الحفظ التلقائي مفعّل: تفعيل أي مفتاح أو تعديل أي قيمة يُحفظ ويُطبق فوراً دون الحاجة للنقر اليدوي.
+            {t('set.autosave_banner')}
           </span>
         </div>
         <div className="shrink-0">
           {autoSaveStatus === 'saving' && (
             <span className="flex items-center gap-1.5 text-xs text-brand-400 bg-brand-500/10 px-3 py-1.5 rounded-full border border-brand-500/20 animate-pulse font-semibold">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>جاري الحفظ...</span>
+              <span>{t('set.saving')}</span>
             </span>
           )}
           {autoSaveStatus === 'saved' && (
             <span className="flex items-center gap-1.5 text-xs text-success-400 bg-success-500/10 px-3 py-1.5 rounded-full border border-success-500/20 font-semibold">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>تم الحفظ تلقائياً ✓</span>
+              <span>{t('set.autosaved')}</span>
             </span>
           )}
           {autoSaveStatus === 'idle' && (
-            <span className="text-2xs text-ink-500 font-medium">جاهز ومتزامن</span>
+            <span className="text-2xs text-ink-500 font-medium">{t('set.synced')}</span>
           )}
         </div>
       </div>
@@ -1532,15 +1583,13 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
             </div>
             <div>
               <h3 className="text-sm font-bold text-ink-100 flex items-center gap-2">
-                <span>{locale === 'ar' ? 'حسابات وروابط الدفع الافتراضية' : 'Global Payment Gateways'}</span>
+                <span>{t('set.global_payment_gateways')}</span>
                 <span className="text-3xs font-semibold px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-300 border border-brand-500/20">
-                  {locale === 'ar' ? 'عام للنظام' : 'System Wide'}
+                  {t('set.system_wide')}
                 </span>
               </h3>
               <p className="text-2xs text-ink-400 mt-0.5">
-                {locale === 'ar'
-                  ? 'هذه الحسابات والروابط تُعتمد كقيم افتراضية لجميع التطبيقات، ما لم يُخصص تطبيق معين حسابات مستقلة.'
-                  : 'Default payment numbers and direct deep-links used across all apps unless overridden.'}
+                {t('set.default_payment_numbers_and_direct')}
               </p>
             </div>
           </div>
@@ -1554,13 +1603,13 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
                 <Phone className="w-4 h-4" />
               </div>
               <span className="text-xs font-bold text-ink-100">
-                {locale === 'ar' ? 'فودافون كاش (Vodafone Cash)' : 'Vodafone Cash'}
+                {t('set.vodafone_cash')}
               </span>
             </div>
 
             <div>
               <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                {locale === 'ar' ? 'رقم المحفظة الافتراضي' : 'Default Wallet Number'}
+                {t('set.default_wallet_number')}
               </label>
               <div className="relative">
                 <input
@@ -1569,15 +1618,15 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
                   value={form.vodafone_cash_number}
                   onChange={e => updateField('vodafone_cash_number', e.target.value)}
                   placeholder="01019603225"
-                  className="input w-full pl-9 pr-3 min-h-[42px] rounded-xl text-xs font-mono font-bold"
+                  className="input w-full ps-9 pe-3 min-h-[42px] rounded-xl text-xs font-mono font-bold"
                 />
-                <Phone className="w-4 h-4 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Phone className="w-4 h-4 text-ink-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
             </div>
 
             <div>
               <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                {locale === 'ar' ? 'رابط الدفع المباشر لفودافون كاش (Direct Link)' : 'Direct Vodafone Cash Link'}
+                {t('set.direct_vodafone_cash_link')}
               </label>
               <div className="relative">
                 <input
@@ -1586,12 +1635,12 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
                   value={form.vodafone_cash_link}
                   onChange={e => updateField('vodafone_cash_link', e.target.value)}
                   placeholder="http://vf.eg/vfcash?id=..."
-                  className="input w-full pl-9 pr-3 min-h-[42px] rounded-xl text-xs font-mono"
+                  className="input w-full ps-9 pe-3 min-h-[42px] rounded-xl text-xs font-mono"
                 />
-                <Link2 className="w-4 h-4 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Link2 className="w-4 h-4 text-ink-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
               <p className="text-3xs text-ink-500 mt-1">
-                {locale === 'ar' ? 'رابط فودافون كاش المباشر الذي يتم فتحه لجميع التطبيقات.' : 'Global direct payment link for Vodafone Cash.'}
+                {t('set.global_direct_payment_link_for')}
               </p>
             </div>
           </div>
@@ -1603,13 +1652,13 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
                 <CreditCard className="w-4 h-4" />
               </div>
               <span className="text-xs font-bold text-ink-100">
-                {locale === 'ar' ? 'انستاباي (InstaPay IPN)' : 'InstaPay'}
+                {t('set.instapay')}
               </span>
             </div>
 
             <div>
               <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                {locale === 'ar' ? 'عنوان أو رقم انستاباي الافتراضي (IPA)' : 'Default InstaPay Address (IPA)'}
+                {t('set.default_instapay_address_ipa')}
               </label>
               <div className="relative">
                 <input
@@ -1625,7 +1674,7 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
 
             <div>
               <label className="block text-2xs font-semibold text-ink-300 mb-1">
-                {locale === 'ar' ? 'رابط الدفع المباشر لانستاباي (Direct Link)' : 'Direct InstaPay Link'}
+                {t('set.direct_instapay_link')}
               </label>
               <div className="relative">
                 <input
@@ -1634,12 +1683,12 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
                   value={form.instapay_link}
                   onChange={e => updateField('instapay_link', e.target.value)}
                   placeholder="https://ipn.eg/..."
-                  className="input w-full pl-9 pr-3 min-h-[42px] rounded-xl text-xs font-mono"
+                  className="input w-full ps-9 pe-3 min-h-[42px] rounded-xl text-xs font-mono"
                 />
-                <Link2 className="w-4 h-4 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Link2 className="w-4 h-4 text-ink-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
               <p className="text-3xs text-ink-500 mt-1">
-                {locale === 'ar' ? 'رابط انستاباي المباشر الذي يتم فتحه لجميع التطبيقات.' : 'Global direct payment link for InstaPay.'}
+                {t('set.global_direct_payment_link_for_2')}
               </p>
             </div>
           </div>
@@ -1648,14 +1697,14 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
 
       {/* ── GLOBAL EMERGENCY KILL SWITCH ── */}
       <div className={`card p-5 rounded-2xl space-y-3 border-2 transition-all duration-200 ${
-        form.global_emergency_free_mode
+        form.global_kill_switch
           ? 'bg-rose-950/20 border-rose-500/50 shadow-lg shadow-rose-500/10'
           : 'bg-ink-900/60 border-ink-800'
       }`}>
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-              form.global_emergency_free_mode ? 'bg-rose-500 text-white shadow-md' : 'bg-ink-800 text-ink-400'
+              form.global_kill_switch ? 'bg-rose-500 text-white shadow-md' : 'bg-ink-800 text-ink-400'
             }`}>
               <AlertTriangle className="w-5 h-5" />
             </div>
@@ -1663,9 +1712,9 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-bold text-ink-100">{t('settings.kill_switch')}</h3>
                 <span className={`text-2xs font-bold px-2 py-0.5 rounded-full ${
-                  form.global_emergency_free_mode ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'bg-ink-800 text-ink-400'
+                  form.global_kill_switch ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'bg-ink-800 text-ink-400'
                 }`}>
-                  {form.global_emergency_free_mode ? t('settings.kill_switch_active') : t('settings.kill_switch_normal')}
+                  {form.global_kill_switch ? t('settings.kill_switch_active') : t('settings.kill_switch_normal')}
                 </span>
               </div>
               <p className="text-xs text-ink-400 mt-0.5">
@@ -1675,13 +1724,16 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
           </div>
           <button
             type="button"
-            onClick={() => handleToggle('global_emergency_free_mode')}
+            onClick={() => handleToggle('global_kill_switch')}
+            role="switch"
+            aria-checked={form.global_kill_switch}
+            aria-label={t('settings.kill_switch')}
             className={`relative w-12 h-6.5 rounded-full transition-colors shrink-0 cursor-pointer ${
-              form.global_emergency_free_mode ? 'bg-rose-600' : 'bg-ink-700'
+              form.global_kill_switch ? 'bg-rose-600' : 'bg-ink-700'
             }`}
           >
             <span className={`absolute top-0.5 w-5.5 h-5.5 rounded-full bg-white transition-transform ${
-              form.global_emergency_free_mode ? 'translate-x-6' : 'translate-x-0.5'
+              form.global_kill_switch ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-0.5 rtl:-translate-x-0.5'
             }`} />
           </button>
         </div>
@@ -1703,14 +1755,17 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
                 ? 'bg-brand-500/20 text-brand-300 border-brand-500/40'
                 : 'bg-ink-800 text-ink-400 border-ink-700'
             }`}>
-              {form.email_notifications ? (locale === 'ar' ? 'مفعّل' : 'Enabled') : (locale === 'ar' ? 'معطّل' : 'Disabled')}
+              {form.email_notifications ? (t('set.enabled')) : (t('set.disabled'))}
             </span>
             <button
               type="button"
               onClick={() => handleToggle('email_notifications')}
+              role="switch"
+              aria-checked={form.email_notifications}
+              aria-label={t('settings.email_notifications')}
               className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer ${form.email_notifications ? 'bg-brand-600' : 'bg-ink-700'}`}
             >
-              <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${form.email_notifications ? 'translate-x-5' : 'translate-x-0.5'}`} />
+              <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${form.email_notifications ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0.5 rtl:-translate-x-0.5'}`} />
             </button>
           </div>
         </label>
@@ -1732,13 +1787,13 @@ function GeneralTab({ onNavigate }: { onNavigate?: (p: PageKey) => void }) {
           {autoSaveStatus === 'saving' && (
             <span className="flex items-center gap-1.5 text-xs text-brand-400 bg-brand-500/10 px-3 py-1.5 rounded-full border border-brand-500/20 animate-pulse font-semibold">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>جاري الحفظ التلقائي...</span>
+              <span>{t('set.autosaving')}</span>
             </span>
           )}
           {autoSaveStatus === 'saved' && (
             <span className="flex items-center gap-1.5 text-xs text-success-400 bg-success-500/10 px-3 py-1.5 rounded-full border border-success-500/20 font-semibold">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>تم الحفظ والتطبيق بنجاح ✓</span>
+              <span>{t('set.saved_applied')}</span>
             </span>
           )}
         </div>

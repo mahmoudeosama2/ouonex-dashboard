@@ -1,0 +1,45 @@
+# dashboard.ouonex.com — versioned in ouonex-dashboard/public/.htaccess (OPS-02).
+# Vite copies this file into dist/ and the deploy target uploads it (see deployment/targets.js).
+DirectoryIndex index.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Serve real files and directories as-is.
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # A missing hashed bundle must be a real 404 (never index.html served as JS/CSS).
+  RewriteRule ^assets/ - [R=404,L]
+
+  # SPA fallback: any unknown path is handled by the React app.
+  RewriteRule ^ index.html [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  # HTML shell: always revalidate so a new release is picked up immediately.
+  <FilesMatch "\.html?$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+
+  # Non-hashed static files (favicon, images in public/): short cache.
+  <FilesMatch "\.(svg|png|jpe?g|webp|gif|ico|woff2?)$">
+    Header set Cache-Control "public, max-age=86400"
+  </FilesMatch>
+
+  # Vite hashed bundles: immutable for a year (applied last, overrides the rule above).
+  <If "%{REQUEST_URI} =~ m#/assets/[^/]+$#">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </If>
+
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  # Admin panel must never be indexed.
+  Header always set X-Robots-Tag "noindex, nofollow"
+  Header always set X-Frame-Options "DENY"
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json image/svg+xml
+</IfModule>

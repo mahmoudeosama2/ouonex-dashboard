@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ArrowDownRight, Minus } from 'lucide-react';
 import { type KPIDelta } from '@/lib/types';
+import { money } from '@/lib/format';
 
 /**
  * Ultra-smooth physics-based rolling number hook.
@@ -42,13 +43,17 @@ function useSmoothNumber(target: number, duration = 800): number {
 interface Props {
   label: string;
   value: number;
-  format?: 'num' | 'egp' | 'compactEGP' | 'compactNum';
+  format?: 'num' | 'egp' | 'compactEGP' | 'compactNum' | 'money';
   delta?: KPIDelta;
   icon?: React.ReactNode;
   accent?: 'default' | 'warning' | 'danger' | 'success';
   highlight?: boolean;
   onClick?: () => void;
   actionHint?: string;
+  /** Pre-formatted value (e.g. per-currency totals "EGP 1,200 · SAR 300"); skips number animation. */
+  display?: string;
+  /** Currency for format="money" (defaults to EGP). */
+  currency?: string;
 }
 
 const FMT: Record<string, (n: number) => string> = {
@@ -78,9 +83,11 @@ export function KPICard({
   highlight = false,
   onClick,
   actionHint,
+  display,
+  currency,
 }: Props) {
   const animated = useSmoothNumber(value);
-  const fmt = FMT[format] ?? FMT.num;
+  const fmt = format === 'money' ? (n: number) => money(Math.round(n), currency) : (FMT[format] ?? FMT.num);
 
   // 6-Layer Expensive Card Design: Depth, Rim Light, Concentric Geometries & Ambient Glow
   const isClickable = !!onClick;
@@ -143,8 +150,8 @@ export function KPICard({
 
       {/* Main Metric: Prominent, high contrast (87% white) & tabular nums */}
       <div className="flex items-baseline justify-between gap-2">
-        <p className="text-3xl font-extrabold text-ink-50 tabular-nums tracking-tight">
-          {fmt(animated)}
+        <p className={`${display && display.length > 14 ? 'text-xl' : 'text-3xl'} font-extrabold text-ink-50 tabular-nums tracking-tight`} dir="ltr">
+          {display ?? fmt(animated)}
         </p>
 
         {highlight && (
@@ -162,7 +169,7 @@ export function KPICard({
             <div className="flex items-center gap-1.5 font-medium">
               {delta.direction === 'up' && (
                 <span className="inline-flex items-center gap-0.5 text-success-400 bg-success-500/10 px-1.5 py-0.5 rounded-md font-semibold">
-                  <ArrowUpRight className="w-3.5 h-3.5" />
+                  <ArrowUpRight className="w-3.5 h-3.5 rtl:-scale-x-100" />
                   {delta.value > 0
                     ? `+${delta.value}${
                         typeof delta.value === 'number' && delta.value < 100 ? '%' : ''
@@ -172,7 +179,7 @@ export function KPICard({
               )}
               {delta.direction === 'down' && (
                 <span className="inline-flex items-center gap-0.5 text-danger-400 bg-danger-500/10 px-1.5 py-0.5 rounded-md font-semibold">
-                  <ArrowDownRight className="w-3.5 h-3.5" />
+                  <ArrowDownRight className="w-3.5 h-3.5 rtl:-scale-x-100" />
                   {delta.value > 0
                     ? `-${delta.value}${
                         typeof delta.value === 'number' && delta.value < 100 ? '%' : ''

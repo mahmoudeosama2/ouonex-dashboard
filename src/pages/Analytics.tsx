@@ -1,51 +1,30 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  Activity, Users, Flame, Eye, CheckCircle2,
+  Flame, Eye, CheckCircle2,
   Heart, UtensilsCrossed,
   TrendingUp, Clock, Award, FileText, QrCode, RefreshCw, Zap
 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, errorMessage } from '@/lib/api';
 import { PageHeader } from '@/components/Layout';
 import { CardSkeleton } from '@/components/Skeleton';
 import { ErrorState } from '@/components/EmptyState';
 import { useLocale } from '@/context/LocaleContext';
 
-/**
- * Physics-based number interpolation for smooth counter transitions
- */
-function useSmoothCounter(target: number, duration = 700): number {
-  const [val, setVal] = useState(target);
-  const prevRef = useRef(target);
-  const raf = useRef<number>(0);
-
-  useEffect(() => {
-    const from = prevRef.current;
-    const to = target;
-    if (from === to) return;
-
-    const start = performance.now();
-    const tick = (now: number) => {
-      const elapsed = now - start;
-      const progress = Math.min(elapsed / duration, 1);
-      const eased = 1 - Math.pow(1 - progress, 4);
-      const current = from + (to - from) * eased;
-      setVal(current);
-      if (progress < 1) {
-        raf.current = requestAnimationFrame(tick);
-      } else {
-        prevRef.current = to;
-      }
-    };
-
-    raf.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf.current);
-  }, [target, duration]);
-
-  return val;
+type Num = number | string | undefined;
+interface AnalyticsMetrics {
+  total_views?: Num; total_interactions?: Num; avg_session_duration?: Num; bounce_rate?: Num; conversion_rate?: Num;
 }
+interface AnalyticsOverview { metrics?: AnalyticsMetrics; realtime_active?: number }
+interface TrafficPoint { date: string; total_views: number; dawaty_views: number; menu_views: number; cv_views: number; qr_views: number }
+interface PeakHour { hour: string; intensity: number; is_peak?: boolean }
+interface PeakHours { hours?: PeakHour[]; peak_period_summary?: string }
+interface TopTemplate { name: string; views?: number; conversion?: Num }
+interface TopDish { name: string; category?: string; views?: number; rating?: Num }
+interface TopPerformers { top_templates?: TopTemplate[]; top_dishes?: TopDish[] }
+interface FunnelStep { stage: string; count: number; percentage?: Num; dropoff?: Num }
 
 export function Analytics() {
-  const { t, locale, isRTL } = useLocale();
+  const { t } = useLocale();
   const [product, setProduct] = useState<'all' | 'dawaty' | 'digital_menu' | 'cv_maker' | 'qr_me'>('all');
   const [period, setPeriod] = useState<'24h' | '7d' | '30d'>('7d');
   
@@ -53,20 +32,23 @@ export function Analytics() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [liveError, setLiveError] = useState(false);
 
-  const [overview, setOverview] = useState<any>(null);
-  const [traffic, setTraffic] = useState<any[]>([]);
-  const [peakHours, setPeakHours] = useState<any>(null);
-  const [topPerformers, setTopPerformers] = useState<any>(null);
-  const [funnel, setFunnel] = useState<any[]>([]);
+  const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
+  const [traffic, setTraffic] = useState<TrafficPoint[]>([]);
+  const [peakHours, setPeakHours] = useState<PeakHours | null>(null);
+  const [topPerformers, setTopPerformers] = useState<TopPerformers | null>(null);
+  const [funnel, setFunnel] = useState<FunnelStep[]>([]);
+  // Tracks whether we already have data without making loadData depend on `overview`.
+  const hasDataRef = useRef(false);
 
   const loadData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
-    else if (!overview) setInitialLoading(true);
+    else if (!hasDataRef.current) setInitialLoading(true);
     else setIsUpdating(true);
     
-    setError(false);
+    setError(null);
 
     try {
       const [ov, tr, pk, tp, fn] = await Promise.all([
@@ -82,26 +64,28 @@ export function Analytics() {
       setPeakHours(pk);
       setTopPerformers(tp);
       setFunnel(fn.funnel || []);
+      hasDataRef.current = true;
     } catch (e) {
-      console.error('Failed to load analytics:', e);
-      if (!overview) setError(true);
+      // Keep the last good data on screen but always surface the failure.
+      setError(errorMessage(e, t('sys.an_load_failed')));
     } finally {
       setInitialLoading(false);
       setIsUpdating(false);
       setRefreshing(false);
     }
-  }, [product, period, overview]);
+  }, [product, period, t]);
 
   useEffect(() => {
     loadData();
-  }, [product, period]);
+  }, [loadData]);
 
   // Auto-refresh real-time counter every 20 seconds without flickering
   useEffect(() => {
     const timer = setInterval(() => {
       api.analytics.overview(product, period).then((ov) => {
-        setOverview((prev: any) => (prev ? { ...prev, realtime_active: ov.realtime_active } : prev));
-      }).catch(() => {});
+        setLiveError(false);
+        setOverview(prev => (prev ? { ...prev, realtime_active: ov.realtime_active } : prev));
+      }).catch(() => setLiveError(true));
     }, 20000);
     return () => clearInterval(timer);
   }, [product, period]);
@@ -109,7 +93,7 @@ export function Analytics() {
   if (initialLoading && !overview) {
     return (
       <div className="space-y-6 animate-fade-in">
-        <PageHeader title={t('analytics.title')} description={locale === 'ar' ? 'جاري التحميل...' : 'Loading metrics...'} />
+        <PageHeader title={t('analytics.title')} description={t('common.loading')} />
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <CardSkeleton /><CardSkeleton /><CardSkeleton /><CardSkeleton />
         </div>
@@ -120,21 +104,21 @@ export function Analytics() {
   if (error && !overview) {
     return (
       <div className="space-y-6">
-        <PageHeader title={t('analytics.title')} description={locale === 'ar' ? 'تحليلات النظام' : 'System insights'} />
-        <ErrorState message={locale === 'ar' ? 'تعذر تحميل التحليلات' : 'Failed to load analytics'} onRetry={() => loadData()} />
+        <PageHeader title={t('analytics.title')} description={t('sys.an_insights')} />
+        <ErrorState message={error} onRetry={() => loadData()} />
       </div>
     );
   }
 
-  const metrics = overview?.metrics || {};
-  const maxTraffic = Math.max(...traffic.map(t => t.total_views || 1), 10);
-  const maxPeak = Math.max(...(peakHours?.hours || []).map((h: any) => h.intensity || 1), 10);
+  const metrics: AnalyticsMetrics = overview?.metrics || {};
+  const maxTraffic = Math.max(...traffic.map(p => p.total_views || 1), 10);
+  const maxPeak = Math.max(...(peakHours?.hours || []).map(h => h.intensity || 1), 10);
 
   return (
     <div className="relative space-y-6 pb-12 animate-fade-in">
       {/* Micro-Progress Bar for Zero-Latency Optimistic Filter Toggles */}
       <div
-        className={`fixed top-0 left-0 right-0 h-1 bg-gradient-to-r from-brand-500 via-emerald-400 to-accent-500 z-50 transition-opacity duration-300 pointer-events-none ${
+        className={`fixed top-0 inset-x-0 h-1 bg-gradient-to-r from-brand-500 via-emerald-400 to-accent-500 z-50 transition-opacity duration-300 pointer-events-none ${
           isUpdating || refreshing ? 'opacity-100' : 'opacity-0'
         }`}
       />
@@ -145,16 +129,30 @@ export function Analytics() {
         description={t('analytics.description')}
         actions={
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 shadow-soft">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+            {liveError ? (
+              <span role="status" className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25 shadow-soft">
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
+                {t('sys.an_live_paused')}
               </span>
-              {t('analytics.live_sync')}
-            </span>
+            ) : (
+              <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 shadow-soft">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-radar-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                </span>
+                {t('analytics.live_sync')}
+              </span>
+            )}
           </div>
         }
       />
+
+      {error && (
+        <div role="alert" className="p-3 rounded-xl bg-danger-500/10 border border-danger-500/30 text-danger-300 text-xs flex items-center justify-between gap-3">
+          <span>{t('sys.an_stale', { msg: error })}</span>
+          <button onClick={() => loadData(true)} className="btn-ghost text-xs">{t('state.try_again')}</button>
+        </div>
+      )}
 
       {/* Control Bar: Sliding Spring Filter Controls (8pt Grid & Concentric Radii) */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 p-4 rounded-2xl bg-gradient-to-b from-ink-900/90 to-ink-950/95 border border-ink-800 shadow-card backdrop-blur-md">
@@ -409,8 +407,8 @@ export function Analytics() {
               <span>{peakHours?.peak_period_summary || t('analytics.peak_period')}</span>
             </div>
 
-            <div className="space-y-2 max-h-56 overflow-y-auto no-scrollbar pr-1">
-              {(peakHours?.hours || []).filter((_: any, i: number) => i % 2 === 0).map((h: any, i: number) => (
+            <div className="space-y-2 max-h-56 overflow-y-auto no-scrollbar pe-1">
+              {(peakHours?.hours || []).filter((_, i) => i % 2 === 0).map((h, i) => (
                 <div key={i} className="flex items-center gap-2.5 text-2xs group">
                   <span className="w-10 text-ink-400 font-mono text-end">{h.hour}</span>
                   <div className="flex-1 h-3 rounded-full bg-ink-950 overflow-hidden border border-ink-800/80">
@@ -421,7 +419,7 @@ export function Analytics() {
                       }`}
                     />
                   </div>
-                  <span className={`w-9 text-right font-mono tabular-nums ${h.is_peak ? 'text-amber-400 font-bold' : 'text-ink-400'}`}>
+                  <span className={`w-9 text-end font-mono tabular-nums ${h.is_peak ? 'text-amber-400 font-bold' : 'text-ink-400'}`}>
                     {h.intensity}%
                   </span>
                 </div>
@@ -468,7 +466,7 @@ export function Analytics() {
                   />
                 </div>
                 {idx > 0 && (
-                  <div className="mt-1.5 text-right text-3xs text-rose-400 font-mono font-semibold">
+                  <div className="mt-1.5 text-end text-3xs text-rose-400 font-mono font-semibold">
                     {t('analytics.dropoff')}: {step.dropoff}
                   </div>
                 )}
@@ -498,7 +496,7 @@ export function Analytics() {
                   <Heart className="w-3.5 h-3.5" /> {t('analytics.popular_templates')}
                 </h4>
                 <div className="space-y-2">
-                  {(topPerformers?.top_templates || []).slice(0, 3).map((tpl: any, idx: number) => (
+                  {(topPerformers?.top_templates || []).slice(0, 3).map((tpl, idx) => (
                     <div
                       key={idx}
                       className="flex items-center justify-between p-3 rounded-xl bg-ink-950/60 border border-ink-800/60 hover:bg-ink-850/60 transition-colors text-xs"
@@ -521,14 +519,14 @@ export function Analytics() {
                   <UtensilsCrossed className="w-3.5 h-3.5" /> {t('analytics.popular_dishes')}
                 </h4>
                 <div className="space-y-2">
-                  {(topPerformers?.top_dishes || []).slice(0, 3).map((dish: any, idx: number) => (
+                  {(topPerformers?.top_dishes || []).slice(0, 3).map((dish, idx) => (
                     <div
                       key={idx}
                       className="flex items-center justify-between p-3 rounded-xl bg-ink-950/60 border border-ink-800/60 hover:bg-ink-850/60 transition-colors text-xs"
                     >
                       <div>
                         <span className="font-semibold text-ink-100">{dish.name}</span>
-                        <span className="ml-2 rtl:mr-2 text-3xs text-ink-400">({dish.category})</span>
+                        <span className="ms-2 text-3xs text-ink-400">({dish.category})</span>
                       </div>
                       <div className="flex items-center gap-2.5">
                         <span className="text-2xs text-ink-400 font-mono">{dish.views} {t('analytics.views')}</span>

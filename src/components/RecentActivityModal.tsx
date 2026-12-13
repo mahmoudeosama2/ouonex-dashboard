@@ -1,10 +1,9 @@
 import { useState, useMemo } from 'react';
 import {
-  X, Activity, Search, Filter, Calendar, UserPlus, CreditCard,
-  Sparkles, Heart, UtensilsCrossed, FileText, QrCode, ArrowRight, ExternalLink
+  X, Activity, Search, UserPlus, CreditCard, Sparkles, Heart, ExternalLink,
 } from 'lucide-react';
 import { useLocale } from '@/context/LocaleContext';
-import { timeAgo, date } from '@/lib/format';
+import { timeAgo } from '@/lib/format';
 import type { ActivityItem, Product, PageKey } from '@/lib/types';
 
 interface Props {
@@ -67,10 +66,10 @@ export function RecentActivityModal({ open, onClose, activities, onNavigate }: P
             </div>
             <div>
               <h3 className="text-sm font-bold text-ink-50">
-                {locale === 'ar' ? 'سجل أحدث النشاطات والعمليات' : 'Recent Activities & System Log'}
+                {t('sys.ra.recent_activities_system_log')}
               </h3>
               <p className="text-2xs text-ink-400 mt-0.5">
-                {locale === 'ar' ? `عرض ${filtered.length} من إجمالي ${activities.length} نشاط` : `Showing ${filtered.length} of ${activities.length} total events`}
+                {t('sys.ra_showing', { n: filtered.length, total: activities.length })}
               </p>
             </div>
           </div>
@@ -85,18 +84,18 @@ export function RecentActivityModal({ open, onClose, activities, onNavigate }: P
         {/* Filters & Search */}
         <div className="p-4 border-b border-ink-800/80 space-y-3 bg-ink-950/90 shrink-0">
           <div className="relative">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
+            <Search className="absolute start-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
             <input
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder={locale === 'ar' ? 'بحث في النشاطات أو أسماء المستخدمين...' : 'Search activity logs or user names...'}
-              className="input pl-10 w-full text-xs min-h-[42px]"
+              placeholder={t('sys.ra.search_activity_logs_or_user_names')}
+              className="input ps-10 w-full text-xs min-h-[42px]"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-ink-400 text-2xs mr-1 font-medium">{locale === 'ar' ? 'المنتج:' : 'Product:'}</span>
+            <span className="text-ink-400 text-2xs me-1 font-medium">{t('sys.ra.product')}</span>
             {(['all', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me'] as const).map(p => (
               <button
                 key={p}
@@ -108,14 +107,14 @@ export function RecentActivityModal({ open, onClose, activities, onNavigate }: P
                 }`}
               >
                 {p === 'all'
-                  ? (locale === 'ar' ? 'الكل' : 'All')
+                  ? t('sys.ra.all')
                   : locale === 'ar' ? PRODUCT_BADGES[p]?.labelAr : PRODUCT_BADGES[p]?.labelEn}
               </button>
             ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-ink-400 text-2xs mr-1 font-medium">{locale === 'ar' ? 'النوع:' : 'Type:'}</span>
+            <span className="text-ink-400 text-2xs me-1 font-medium">{t('sys.ra.type')}</span>
             {[
               { key: 'all', ar: 'كافة الأنشطة', en: 'All Events' },
               { key: 'registration', ar: 'تسجيل مستخدمين', en: 'Registrations' },
@@ -142,7 +141,7 @@ export function RecentActivityModal({ open, onClose, activities, onNavigate }: P
         <div className="flex-1 overflow-y-auto p-4 space-y-2 divide-y divide-ink-800/40">
           {filtered.length === 0 ? (
             <div className="text-center py-12 text-ink-500 text-xs">
-              {locale === 'ar' ? 'لا توجد أنشطة مطابقة للبحث أو التصفية.' : 'No activities match the current filters.'}
+              {t('sys.ra.no_activities_match_the_current_filters')}
             </div>
           ) : (
             filtered.map((a, idx) => {
@@ -172,7 +171,7 @@ export function RecentActivityModal({ open, onClose, activities, onNavigate }: P
 
                     <div className="flex items-center justify-between gap-2 mt-1">
                       <span className="text-2xs text-ink-400">
-                        {locale === 'ar' ? 'المستخدم / المنفذ:' : 'Actor:'} <strong className="text-ink-300">{a.actor}</strong>
+                        {t('sys.ra.actor')} <strong className="text-ink-300">{a.actor}</strong>
                       </span>
                       <span className="text-3xs text-ink-500 tabular-nums">
                         {timeAgo(a.at, locale)}
@@ -193,7 +192,7 @@ export function RecentActivityModal({ open, onClose, activities, onNavigate }: P
                         else onNavigate('users');
                       }}
                       className="opacity-0 group-hover:opacity-100 p-2 rounded-lg text-ink-400 hover:text-white hover:bg-ink-800 active:scale-90 transition-all shrink-0"
-                      title={locale === 'ar' ? 'الانتقال للشاشة المعنية' : 'Go to screen'}
+                      title={t('sys.ra.go_to_screen')}
                     >
                       <ExternalLink className="w-4 h-4" />
                     </button>
@@ -210,7 +209,7 @@ export function RecentActivityModal({ open, onClose, activities, onNavigate }: P
             onClick={onClose}
             className="btn-secondary min-h-[44px] px-6 text-xs font-bold rounded-xl"
           >
-            {locale === 'ar' ? 'إغلاق السجل' : 'Close Log'}
+            {t('sys.ra.close_log')}
           </button>
         </div>
       </div>

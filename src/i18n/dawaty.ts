@@ -1,0 +1,81 @@
+import type { Dict } from './index';
+
+// Dawaty page (src/pages/Dawaty.tsx)
+export const dawaty: Dict = {
+  'daw.load_failed': { en: 'Failed to load invitations.', ar: 'فشل تحميل الدعوات.' },
+  'daw.kpi_failed': { en: 'Could not load invitation stats', ar: 'تعذّر تحميل إحصائيات الدعوات' },
+  'daw.users_count_failed': { en: 'Could not load Dawaty users count', ar: 'تعذّر تحميل عدد مستخدمي دعوتي' },
+  'daw.detail_failed': { en: 'Could not load invitation details', ar: 'تعذّر تحميل تفاصيل الدعوة' },
+  'daw.kpi_users': { en: 'Total Users', ar: 'عدد المستخدمين' },
+  'daw.tab_invitations': { en: 'Invitations List', ar: 'قائمة الدعوات' },
+  'daw.tab_users': { en: 'Users Management', ar: 'إدارة المستخدمين' },
+  'daw.tab_settings': { en: 'App Settings', ar: 'إعدادات التطبيق' },
+  'daw.invitation': { en: 'Invitation', ar: 'دعوة' },
+  'daw.th_paid': { en: 'Payment', ar: 'الدفع' },
+  'daw.paid': { en: 'Paid', ar: 'مدفوعة' },
+  'daw.unpaid': { en: 'Unpaid', ar: 'غير مدفوعة' },
+
+  // Delete
+  'daw.delete_title': { en: 'Delete invitation', ar: 'حذف الدعوة' },
+  'daw.delete_confirm': { en: 'Permanently delete invitation "{name}"? This cannot be undone.', ar: 'هل تريد حذف الدعوة "{name}" نهائياً؟ لا يمكن التراجع عن هذا الإجراء.' },
+  'daw.delete_bulk_title': { en: 'Delete invitations', ar: 'حذف الدعوات' },
+  'daw.delete_bulk_confirm': { en: 'Permanently delete {count} invitations? This cannot be undone.', ar: 'هل تريد حذف {count} دعوة نهائياً؟ لا يمكن التراجع عن هذا الإجراء.' },
+  'daw.deleted': { en: 'Invitation deleted successfully', ar: 'تم حذف الدعوة بنجاح' },
+  'daw.deleted_bulk': { en: 'Successfully deleted {count} invitations', ar: 'تم حذف {count} دعوة بنجاح' },
+  'daw.delete_failed': { en: 'Failed to delete invitation', ar: 'فشل حذف الدعوة' },
+  'daw.delete_bulk_failed': { en: 'Failed to delete selected invitations', ar: 'فشل حذف الدعوات المحددة' },
+
+  // Publish
+  'daw.publish': { en: 'Activate & Publish', ar: 'تفعيل ونشر' },
+  'daw.unpublish': { en: 'Deactivate (hide)', ar: 'إيقاف (إخفاء)' },
+  'daw.updating': { en: 'Updating...', ar: 'جاري التحديث...' },
+  'daw.published_ok': { en: 'Invitation published', ar: 'تم نشر الدعوة' },
+  'daw.unpublished_ok': { en: 'Invitation deactivated and hidden from guests', ar: 'تم إيقاف الدعوة وإخفاؤها عن الضيوف' },
+  'daw.toggle_failed': { en: 'Failed to change publish state', ar: 'فشل تغيير حالة النشر' },
+  'daw.inactive_hint': { en: 'Deactivated by an admin: hidden from guests and the host cannot re-publish it.', ar: 'أوقفها المسؤول: مخفية عن الضيوف ولا يستطيع صاحبها إعادة نشرها.' },
+  'daw.live': { en: 'Live', ar: 'معاينة مباشرة' },
+
+  // Edit form
+  'daw.edit_details': { en: 'Edit Details', ar: 'تعديل البيانات' },
+  'daw.edit_title': { en: 'Edit Invitation & Event Data', ar: 'تعديل بيانات الدعوة والمناسبة' },
+  'daw.edit_hint': { en: 'Only the fields you change are sent.', ar: 'يتم إرسال الحقول التي تغيّرها فقط.' },
+  'daw.updated': { en: 'Invitation updated successfully', ar: 'تم تحديث الدعوة بنجاح' },
+  'daw.update_failed': { en: 'Failed to update invitation', ar: 'فشل تحديث بيانات الدعوة' },
+  'daw.occasion_type': { en: 'Occasion Type', ar: 'نوع المناسبة' },
+  'daw.template_id': { en: 'Template ID', ar: 'معرّف القالب' },
+  'daw.reminder_days': { en: 'Reminder (Days)', ar: 'التذكير قبل (أيام)' },
+  'daw.days_before': { en: '{count} day(s) before', ar: 'قبل المناسبة بـ {count} يوم' },
+  'daw.groom_name': { en: 'Groom Name', ar: 'اسم العريس' },
+  'daw.bride_name': { en: 'Bride Name', ar: 'اسم العروس' },
+  'daw.name_primary': { en: 'Primary Name', ar: 'الاسم الأول' },
+  'daw.name_secondary': { en: 'Secondary Name', ar: 'الاسم الثاني' },
+  'daw.names': { en: 'Names', ar: 'الأسماء' },
+  'daw.invitation_title': { en: 'Invitation Title', ar: 'عنوان الدعوة' },
+  'daw.invitation_title_hint': { en: 'Optional — leave unchanged to keep the current title', ar: 'اختياري — اتركه كما هو للإبقاء على العنوان الحالي' },
+  'daw.event_date': { en: 'Event Date', ar: 'تاريخ المناسبة' },
+  'daw.time': { en: 'Time', ar: 'الوقت' },
+  'daw.venue_name': { en: 'Venue', ar: 'مكان الحفل' },
+  'daw.venue_address': { en: 'Venue Address / Maps', ar: 'عنوان المكان / الخريطة' },
+  'daw.slug': { en: 'URL Slug', ar: 'الرابط المخصص (Slug)' },
+
+  // Occasions
+  'daw.occ_wedding': { en: 'Wedding', ar: '💍 حفل زفاف' },
+  'daw.occ_engagement': { en: 'Engagement', ar: '💐 خطوبة' },
+  'daw.occ_marriage_contract': { en: 'Marriage Contract', ar: '📜 كتب كتاب' },
+  'daw.occ_fatiha': { en: 'Fatiha', ar: '📖 قراءة فاتحة' },
+  'daw.occ_baby_celebration': { en: 'Baby Celebration', ar: '🍼 سبوع / مولود' },
+  'daw.occ_birthday': { en: 'Birthday', ar: '🎂 عيد ميلاد' },
+  'daw.occ_graduation': { en: 'Graduation', ar: '🎓 تخرج' },
+  'daw.occ_party': { en: 'Party', ar: '🎉 حفلة' },
+  'daw.occ_other': { en: 'Other', ar: '✨ مناسبة أخرى' },
+
+  // Details
+  'daw.qr_scans': { en: 'QR Scans', ar: 'مسح الباركود' },
+  'daw.guests': { en: 'Guests', ar: 'المدعوون' },
+  'daw.event_details': { en: 'Event Details', ar: 'تفاصيل المناسبة' },
+  'daw.rsvp_breakdown': { en: 'RSVP Breakdown', ar: 'توزيع تأكيدات الحضور' },
+  'daw.attending': { en: 'Attending', ar: 'حاضر' },
+  'daw.declined': { en: 'Declined', ar: 'معتذر' },
+  'daw.visits_30d': { en: 'Visits (Last 30 Days)', ar: 'الزيارات (آخر 30 يوماً)' },
+  'daw.guest_list': { en: 'Guest List ({count})', ar: 'قائمة المدعوين ({count})' },
+};

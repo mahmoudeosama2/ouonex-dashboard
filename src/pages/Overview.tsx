@@ -1,4 +1,4 @@
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Users, UserCheck, Wallet, Clock, Heart, UtensilsCrossed, TrendingUp,
   ArrowUpRight, Sparkles, CheckCircle2, XCircle, UserPlus, FileText,
@@ -12,10 +12,41 @@ import { CardSkeleton, Skeleton } from '@/components/Skeleton';
 import { ErrorState } from '@/components/EmptyState';
 import { PageHeader } from '@/components/Layout';
 import { ProductBadge } from '@/components/Badge';
-import { egp, num, compactNum, timeAgo, formatHealthName } from '@/lib/format';
+import { money, compactMoney, num, compactNum, timeAgo, formatHealthName } from '@/lib/format';
 import type { PageKey } from '@/lib/rbac';
 import { useLocale } from '@/context/LocaleContext';
 import { RecentActivityModal } from '@/components/RecentActivityModal';
+
+/** Normalises list-shaped stats responses ([...] or {data: [...]}) and coerces numbers. */
+function asList<T>(r: unknown): T[] {
+  if (Array.isArray(r)) return r as T[];
+  const d = (r as { data?: unknown } | null)?.data;
+  return Array.isArray(d) ? (d as T[]) : [];
+}
+
+function normalizeRevenue(r: unknown): { date: string; value: number }[] {
+  return asList<RevenuePoint>(r)
+    .filter(p => p && p.date)
+    .map(p => ({ date: String(p.date), value: Number(p.value) || 0 }));
+}
+
+function normalizeKpis(r: unknown): OverviewKPIs {
+  const k = ((r as { data?: unknown })?.data ?? r ?? {}) as Partial<OverviewKPIs> & { currency?: string };
+  const deltas = (k.deltas ?? {}) as OverviewKPIs['deltas'];
+  if (!deltas.pendingPaymentsCount && (deltas as Record<string, OverviewKPIs['deltas'][string]>).pendingPayments) {
+    deltas.pendingPaymentsCount = (deltas as Record<string, OverviewKPIs['deltas'][string]>).pendingPayments;
+  }
+  return {
+    totalUsers: Number(k.totalUsers) || 0,
+    activeUsers: Number(k.activeUsers) || 0,
+    totalRevenue: Number(k.totalRevenue) || 0,
+    pendingPaymentsCount: Number(k.pendingPaymentsCount) || 0,
+    pendingPaymentsAmount: Number(k.pendingPaymentsAmount) || 0,
+    activeInvitations: Number(k.activeInvitations) || 0,
+    activeRestaurants: Number(k.activeRestaurants) || 0,
+    deltas,
+  };
+}
 
 const ACTIVITY_ICON: Record<string, React.ReactNode> = {
   payment_approved: <CheckCircle2 className="w-4 h-4 text-success-400" />,
@@ -27,9 +58,11 @@ const ACTIVITY_ICON: Record<string, React.ReactNode> = {
 };
 
 export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
-  const { t, locale, isRTL } = useLocale();
+  const { t, locale } = useLocale();
   const [kpis, setKpis] = useState<OverviewKPIs | null>(null);
-  const [revenue, setRevenue] = useState<RevenuePoint[]>([]);
+  const [revenue, setRevenue] = useState<{ date: string; value: number }[]>([]);
+  const [currency, setCurrency] = useState('EGP');
+  const [reloadKey, setReloadKey] = useState(0);
   const [userGrowth, setUserGrowth] = useState<UserGrowthPoint[]>([]);
   const [comparison, setComparison] = useState<ProductComparison[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
@@ -37,7 +70,8 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
   // Loading states: Initial vs Period Transition (Optimistic Zero-Latency UX)
   const [initialLoading, setInitialLoading] = useState(true);
   const [isPeriodChanging, setIsPeriodChanging] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [healthError, setHealthError] = useState(false);
   const [period, setPeriod] = useState<30 | 90>(30);
   
   const [health, setHealth] = useState<HealthIndicator[]>([]);
@@ -53,11 +87,12 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
         const h = await api.team.health();
         if (!cancelled) {
           setHealth(h);
+          setHealthError(false);
           setHealthUpdated(new Date());
           setHealthAgo(0);
         }
       } catch {
-        if (!cancelled) setHealthUpdated(new Date());
+        if (!cancelled) setHealthError(true);
       }
     };
     fetchHealth();
@@ -77,12 +112,8 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
   // Zero-Latency Data Fetching with Optimistic Stale-While-Revalidate
   useEffect(() => {
     let ok = true;
-    if (!kpis) {
-      setInitialLoading(true);
-    } else {
-      setIsPeriodChanging(true);
-    }
-    setError(false);
+    setIsPeriodChanging(true);
+    setError(null);
 
     Promise.all([
       api.overview.kpis(),
@@ -93,14 +124,15 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
     ])
       .then(([k, r, u, c, a]) => {
         if (!ok) return;
-        setKpis(k);
-        setRevenue(r);
-        setUserGrowth(u);
-        setComparison(c);
-        setActivity(a);
+        setKpis(normalizeKpis(k));
+        setCurrency(String((k as { currency?: string })?.currency || 'EGP').toUpperCase());
+        setRevenue(normalizeRevenue(r));
+        setUserGrowth(asList<UserGrowthPoint>(u).map(p => ({ ...p, total: Number(p.total) || 0, new: Number(p.new) || 0 })));
+        setComparison(asList<ProductComparison>(c).map(p => ({ ...p, users: Number(p.users) || 0, revenue: Number(p.revenue) || 0, growth: Number(p.growth) || 0 })));
+        setActivity(asList<ActivityItem>(a));
       })
-      .catch(() => {
-        if (!kpis) setError(true);
+      .catch((err: unknown) => {
+        if (ok) setError(err instanceof Error ? err.message : 'error');
       })
       .finally(() => {
         if (ok) {
@@ -112,13 +144,13 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
     return () => {
       ok = false;
     };
-  }, [period]);
+  }, [period, reloadKey]);
 
   if (error && !kpis) {
     return (
       <ErrorState
-        message={locale === 'ar' ? 'فشل تحميل بيانات النظرة العامة للوحة التحكم.' : 'Failed to load dashboard overview.'}
-        onRetry={() => window.location.reload()}
+        message={t('sys.ov_load_failed')}
+        onRetry={() => setReloadKey(k => k + 1)}
       />
     );
   }
@@ -145,8 +177,8 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
               <div
                 className={`absolute inset-y-1 rounded-lg bg-gradient-to-b from-brand-500 to-brand-600 border-t border-white/20 shadow-soft transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                   period === 30
-                    ? isRTL ? 'right-1 w-[calc(50%-4px)]' : 'left-1 w-[calc(50%-4px)]'
-                    : isRTL ? 'right-[50%] w-[calc(50%-4px)]' : 'left-[50%] w-[calc(50%-4px)]'
+                    ? 'start-1 w-[calc(50%-4px)]'
+                    : 'start-[50%] w-[calc(50%-4px)]'
                 }`}
               />
               <button
@@ -176,13 +208,13 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 rounded-full bg-brand-400" />
             <h4 className="text-xs font-bold text-ink-300 uppercase tracking-wider">
-              {locale === 'ar' ? 'المؤشرات المالية ونمو المستخدمين' : 'Financial Traction & Growth'}
+              {t('sys.ov_financial')}
             </h4>
           </div>
           {isPeriodChanging && (
             <span className="text-2xs text-brand-400 flex items-center gap-1.5 animate-pulse font-medium">
               <RefreshCw className="w-3 h-3 animate-spin" />
-              {locale === 'ar' ? 'تحديث البيانات...' : 'Syncing metrics...'}
+              {t('sys.ov_syncing')}
             </span>
           )}
         </div>
@@ -195,11 +227,13 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
               <KPICard
                 label={t('overview.total_revenue')}
                 value={kpis.totalRevenue}
-                format="compactEGP"
+                format="money"
+                currency={currency}
+                display={compactMoney(kpis.totalRevenue, currency)}
                 delta={kpis.deltas.totalRevenue}
                 icon={<Wallet className="w-4 h-4" />}
                 onClick={() => onNavigate('finance')}
-                actionHint={locale === 'ar' ? 'السجل المالي ↗' : 'Finance Studio ↗'}
+                actionHint={t('sys.ov_hint_finance')}
               />
               <KPICard
                 label={t('overview.total_users')}
@@ -208,7 +242,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
                 delta={kpis.deltas.totalUsers}
                 icon={<Users className="w-4 h-4" />}
                 onClick={() => onNavigate('users')}
-                actionHint={locale === 'ar' ? 'دليل المستخدمين ↗' : 'Users Directory ↗'}
+                actionHint={t('sys.ov_hint_users')}
               />
               <KPICard
                 label={t('overview.active_users')}
@@ -221,7 +255,8 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
               <KPICard
                 label={t('overview.revenue_per_active')}
                 value={kpis.activeUsers > 0 ? Math.round(kpis.totalRevenue / kpis.activeUsers) : 0}
-                format="egp"
+                format="money"
+                currency={currency}
                 icon={<TrendingUp className="w-4 h-4" />}
               />
             </>
@@ -238,12 +273,12 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
               <span className="relative inline-flex rounded-full h-2 w-2 bg-warning-500" />
             </span>
             <h4 className="text-xs font-bold text-ink-300 uppercase tracking-wider">
-              {locale === 'ar' ? 'العمليات العاجلة ونشاط المنتجات' : 'Priority Action & Ecosystem Triage'}
+              {t('sys.ov_priority')}
             </h4>
           </div>
           <span className="text-2xs text-warning-400 font-semibold flex items-center gap-1">
             <Zap className="w-3 h-3" />
-            {locale === 'ar' ? 'معاملات بانتظار التحقق' : 'Action items require triage'}
+            {t('sys.ov_triage')}
           </span>
         </div>
 
@@ -259,18 +294,19 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
                 format="num"
                 delta={kpis.deltas.pendingPaymentsCount}
                 icon={<Clock className="w-4 h-4" />}
-                highlight
+                highlight={kpis.pendingPaymentsCount > 0}
                 onClick={() => onNavigate('finance')}
-                actionHint={locale === 'ar' ? 'مراجعة وقبول ↗' : 'Review in Finance ↗'}
+                actionHint={t('sys.ov_hint_review')}
               />
               <KPICard
                 label={t('overview.pending_amount')}
                 value={kpis.pendingPaymentsAmount}
-                format="egp"
+                format="money"
+                currency={currency}
                 icon={<Wallet className="w-4 h-4" />}
                 accent="warning"
                 onClick={() => onNavigate('finance')}
-                actionHint={locale === 'ar' ? 'المعلق ↗' : 'Pending Sum ↗'}
+                actionHint={t('sys.ov_hint_pending')}
               />
               <KPICard
                 label={t('overview.active_invitations')}
@@ -279,7 +315,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
                 delta={kpis.deltas.activeInvitations}
                 icon={<Heart className="w-4 h-4" />}
                 onClick={() => onNavigate('dawaty')}
-                actionHint={locale === 'ar' ? 'دعوتي ↗' : 'Dawaty ↗'}
+                actionHint={t('sys.ov_hint_dawaty')}
               />
               <KPICard
                 label={t('overview.active_restaurants')}
@@ -288,7 +324,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
                 delta={kpis.deltas.activeRestaurants}
                 icon={<UtensilsCrossed className="w-4 h-4" />}
                 onClick={() => onNavigate('digital_menu')}
-                actionHint={locale === 'ar' ? 'المنيو الرقمي ↗' : 'Menu Studio ↗'}
+                actionHint={t('sys.ov_hint_menu')}
               />
             </>
           )}
@@ -307,7 +343,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
               <p className="text-xs text-ink-400 mt-0.5">{t('overview.revenue_sub', { period })}</p>
             </div>
             <span className="text-2xs font-bold text-ink-300 bg-ink-850 px-2.5 py-1 rounded-lg border border-ink-800">
-              EGP
+              {currency}
             </span>
           </div>
 
@@ -319,7 +355,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
                 data={revenue}
                 height={220}
                 color={CHART_COLORS.brand}
-                format={(n) => egp(n)}
+                format={(n) => money(n, currency)}
               />
             </div>
           )}
@@ -359,7 +395,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
               {t('overview.product_comparison')}
             </h3>
             <span className="text-2xs text-ink-400">
-              {locale === 'ar' ? 'مقارنة الحصة السوقية والإيرادات' : 'Market Share & Revenue'}
+              {t('sys.ov_market_share')}
             </span>
           </div>
 
@@ -380,7 +416,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
                     <div className="flex items-center justify-between mb-3">
                       <ProductBadge product={p.product} />
                       <span className="text-xs text-success-400 font-semibold flex items-center gap-0.5 bg-success-500/10 px-2 py-0.5 rounded-md">
-                        <ArrowUpRight className="w-3.5 h-3.5" /> {p.growth}%
+                        <ArrowUpRight className="w-3.5 h-3.5 rtl:-scale-x-100" /> {p.growth}%
                       </span>
                     </div>
 
@@ -392,7 +428,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
                         </div>
                         <div className="text-end">
                           <p className="text-2xs text-ink-400 uppercase tracking-wide">{t('overview.revenue')}</p>
-                          <p className="text-xl font-extrabold text-ink-50 tabular-nums">{egp(p.revenue)}</p>
+                          <p className="text-xl font-extrabold text-ink-50 tabular-nums">{money(p.revenue, currency)}</p>
                         </div>
                       </div>
 
@@ -474,8 +510,8 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
               onClick={() => setActivityModalOpen(true)}
               className="w-full btn-secondary text-xs flex items-center justify-center gap-1.5 min-h-[40px] rounded-xl hover:border-brand-500/40"
             >
-              <span>{locale === 'ar' ? 'عرض السجل الكامل للأحداث' : 'Open Full Activity Log'}</span>
-              <ChevronRight className={`w-3.5 h-3.5 text-ink-400 ${isRTL ? 'rotate-180' : ''}`} />
+              <span>{t('sys.ov_full_log')}</span>
+              <ChevronRight className="w-3.5 h-3.5 text-ink-400 rtl:rotate-180" />
             </button>
           </div>
         </div>
@@ -490,7 +526,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
             </div>
             <div>
               <h3 className="text-sm font-bold text-ink-100">{t('overview.backend_health')}</h3>
-              <p className="text-2xs text-ink-400">{locale === 'ar' ? 'فحص دوري لحالة خوادم OUONEX' : 'Continuous health telemetry'}</p>
+              <p className="text-2xs text-ink-400">{t('sys.ov_health_sub')}</p>
             </div>
           </div>
 
@@ -505,6 +541,9 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
           )}
         </div>
 
+        {healthError && (
+          <p role="alert" className="text-xs text-danger-400 mb-3">{t('sys.health_failed')}</p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {health.map((h) => {
             const isFast = h.latency_ms < 150;

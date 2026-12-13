@@ -1,4 +1,5 @@
 import type { PaymentStatus, InvitationStatus, RestaurantStatus, Order } from '@/lib/types';
+import { useLocale } from '@/context/LocaleContext';
 
 const MAP: Record<string, { label: string; cls: string; dot: string }> = {
   pending_review: { label: 'Pending Review', cls: 'bg-warning-500/15 text-warning-400 border border-warning-500/30', dot: 'bg-warning-400' },
@@ -18,17 +19,25 @@ const MAP: Record<string, { label: string; cls: string; dot: string }> = {
   pending_payment: { label: 'Pending Payment', cls: 'bg-warning-500/15 text-warning-400 border border-warning-500/30', dot: 'bg-warning-400' },
   pending_approval: { label: 'Pending Approval', cls: 'bg-amber-500/15 text-amber-400 border border-amber-500/30', dot: 'bg-amber-400' },
   success: { label: 'Success', cls: 'bg-success-500/15 text-success-400 border border-success-500/30', dot: 'bg-success-400' },
+  approved: { label: 'Approved', cls: 'bg-success-500/15 text-success-400 border border-success-500/30', dot: 'bg-success-400' },
+  archived: { label: 'Archived', cls: 'bg-ink-500/10 text-ink-400 border border-ink-700/40', dot: 'bg-ink-500' },
+  trial_pending: { label: 'Trial Pending', cls: 'bg-amber-500/15 text-amber-400 border border-amber-500/30', dot: 'bg-amber-400' },
+  banned: { label: 'Banned', cls: 'bg-danger-500/15 text-danger-400 border border-danger-500/30', dot: 'bg-danger-400' },
+  cancelled: { label: 'Cancelled', cls: 'bg-ink-500/15 text-ink-300 border border-ink-600/40', dot: 'bg-ink-400' },
   failed: { label: 'Failed', cls: 'bg-danger-500/15 text-danger-400 border border-danger-500/30', dot: 'bg-danger-400' },
 };
 
 type Status = PaymentStatus | InvitationStatus | RestaurantStatus | Order['status'] | 'success' | 'failed';
 
-export function StatusBadge({ status }: { status: Status }) {
+export function StatusBadge({ status }: { status: Status | string }) {
+  const { t } = useLocale();
   const s = MAP[status] ?? MAP.draft;
+  const key = `status.${MAP[status] ? status : 'draft'}`;
+  const label = t(key);
   return (
     <span className={`badge ${s.cls}`}>
       <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} />
-      {s.label}
+      {label === key ? s.label : label}
     </span>
   );
 }

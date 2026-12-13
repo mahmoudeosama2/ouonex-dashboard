@@ -4,12 +4,15 @@
  */
 export function playPendingAlertSound() {
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
 
     if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+      ctx.resume().catch(err => {
+        // Autoplay policy may block resume until the next user gesture; the alert is best-effort.
+        if (import.meta.env.DEV) console.warn('[Audio] resume blocked:', err);
+      });
     }
 
     // Professional 3-tone notification chord: E5 (659.25Hz) -> G#5 (830.61Hz) -> B5 (987.77Hz)
@@ -38,6 +41,6 @@ export function playPendingAlertSound() {
       osc.stop(ctx.currentTime + time + dur + 0.05);
     });
   } catch (err) {
-    console.warn('[Audio] Failed to play alert sound:', err);
+    if (import.meta.env.DEV) console.warn('[Audio] Failed to play alert sound:', err);
   }
 }

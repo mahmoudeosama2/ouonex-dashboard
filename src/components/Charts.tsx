@@ -1,4 +1,14 @@
 import { useId, useState, useRef } from 'react';
+import { useLocale } from '@/context/LocaleContext';
+
+function NoData({ height }: { height: number }) {
+  const { t } = useLocale();
+  return (
+    <div className="flex items-center justify-center text-xs text-ink-500" style={{ height }}>
+      {t('chart.no_data')}
+    </div>
+  );
+}
 
 // ── Color system ─────────────────────────────────────────
 export const CHART_COLORS = {
@@ -22,17 +32,16 @@ interface LineChartProps {
 }
 
 export function LineChart({ data, height = 200, color = CHART_COLORS.brand, fill = true, format }: LineChartProps) {
-  if (!data || data.length === 0) {
-    return (
-      <div className="flex items-center justify-center text-xs text-ink-500" style={{ height }}>
-        No data available
-      </div>
-    );
-  }
-
+  // DASH-01: hooks must run before any early return (data can go from empty to filled).
   const id = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { locale } = useLocale();
+  const dateLocale = locale === 'ar' ? 'ar-EG' : 'en-US';
+
+  if (!data || data.length === 0) {
+    return <NoData height={height} />;
+  }
 
   const w = 800;
   const h = height;
@@ -135,7 +144,7 @@ export function LineChart({ data, height = 200, color = CHART_COLORS.brand, fill
                 fill="#8590a8"
                 className="font-mono"
               >
-                {new Date(p.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                {new Date(p.date).toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' })}
               </text>
             )}
           </g>
@@ -190,7 +199,7 @@ export function LineChart({ data, height = 200, color = CHART_COLORS.brand, fill
         >
           <div className="bg-ink-950/95 border border-ink-700/80 backdrop-blur-md rounded-xl px-3 py-2 shadow-2xl min-w-[120px] text-center">
             <div className="text-2xs text-ink-400 font-medium whitespace-nowrap mb-0.5">
-              {new Date(activePoint.date).toLocaleDateString(undefined, {
+              {new Date(activePoint.date).toLocaleDateString(dateLocale, {
                 weekday: 'short',
                 year: 'numeric',
                 month: 'short',
@@ -224,15 +233,11 @@ export function BarChart({
   height?: number;
   format?: (n: number) => string;
 }) {
-  if (!data || data.length === 0) {
-    return (
-      <div className="flex items-center justify-center text-xs text-ink-500" style={{ height }}>
-        No data available
-      </div>
-    );
-  }
-
+  // DASH-01: hooks before the early return.
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  if (!data || data.length === 0) {
+    return <NoData height={height} />;
+  }
   const total = data.reduce((s, d) => s + d.value, 0) || 1;
   const max = Math.max(...data.map(d => d.value)) * 1.15 || 1;
 
@@ -252,7 +257,7 @@ export function BarChart({
           >
             {/* Interactive Tooltip on Hover */}
             {isHovered && (
-              <div className="absolute -top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none transition-all duration-150 animate-in fade-in zoom-in-95">
+              <div className="absolute -top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none transition-all duration-150 animate-fade-in">
                 <div className="bg-ink-950/95 border border-ink-700/80 backdrop-blur-md rounded-xl px-3 py-1.5 shadow-2xl text-center whitespace-nowrap min-w-[90px]">
                   <div className="text-2xs text-ink-400 font-medium">{d.label}</div>
                   <div className="text-xs font-bold text-ink-50 font-mono">
@@ -307,6 +312,7 @@ export function DonutChart({
   thickness?: number;
 }) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { t } = useLocale();
   const total = data.reduce((s, d) => s + d.value, 0) || 1;
   const r = (size - thickness) / 2;
   const c = 2 * Math.PI * r;
@@ -362,7 +368,7 @@ export function DonutChart({
               <span className="text-base font-bold text-ink-100 font-mono">
                 {total.toLocaleString('en-US')}
               </span>
-              <span className="text-3xs text-ink-400 uppercase tracking-wider">Total</span>
+              <span className="text-3xs text-ink-400 uppercase tracking-wider">{t('chart.total')}</span>
             </>
           )}
         </div>
@@ -384,7 +390,7 @@ export function DonutChart({
               <span className={`text-xs ${isHovered ? 'text-ink-100 font-medium' : 'text-ink-300'}`}>
                 {d.label}
               </span>
-              <span className="text-xs font-semibold text-ink-100 ml-auto font-mono">
+              <span className="text-xs font-semibold text-ink-100 ms-auto font-mono">
                 {d.value.toLocaleString('en-US')}
               </span>
             </div>

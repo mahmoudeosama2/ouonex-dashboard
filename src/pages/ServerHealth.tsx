@@ -1,60 +1,82 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import {
   Server, Cpu, HardDrive, Database, RefreshCw, Zap,
-  CheckCircle2, AlertTriangle, ShieldAlert, Clock, ArrowUpRight,
-  Trash2, Globe, Activity
+  AlertTriangle, Clock, Trash2, Globe, Activity, Smartphone,
 } from 'lucide-react';
-import { api } from '@/lib/api';
-import type { ServerMetrics } from '@/lib/types';
+import { api, errorMessage } from '@/lib/api';
+import type { HealthIndicator, ServerMetrics } from '@/lib/types';
 import { useToast } from '@/context/ToastContext';
 import { useLocale } from '@/context/LocaleContext';
+import { ErrorState } from '@/components/EmptyState';
+import { formatHealthName, timeAgo } from '@/lib/format';
 
+const DASH = '—';
+
+// Full class strings (Tailwind JIT cannot see dynamically built class names).
+const TONES = {
+  rose: { badge: 'bg-rose-500/20 text-rose-300 border-rose-500/40', dot: 'bg-rose-400', ring: 'text-rose-500', icon: 'text-rose-400' },
+  amber: { badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40', dot: 'bg-amber-400', ring: 'text-amber-500', icon: 'text-amber-400' },
+  emerald: { badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', dot: 'bg-emerald-400', ring: 'text-emerald-500', icon: 'text-emerald-400' },
+  ink: { badge: 'bg-ink-800/60 text-ink-300 border-ink-700', dot: 'bg-ink-500', ring: 'text-ink-500', icon: 'text-ink-400' },
+} as const;
+
+/**
+ * INT-16: everything on this page comes from GET /admin/server/metrics and GET /admin/health.
+ * Missing values render as "—" instead of invented defaults.
+ */
 export function ServerHealth() {
-  const { addToast } = useToast();
-  const { isRTL } = useLocale();
+  const toast = useToast();
+  const { t, isRTL, locale } = useLocale();
   const [metrics, setMetrics] = useState<ServerMetrics | null>(null);
+  const [health, setHealth] = useState<HealthIndicator[]>([]);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
-  const [autoRefreshInterval, setAutoRefreshInterval] = useState<number>(30); // 30s default
-  const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
+  const [autoRefreshInterval, setAutoRefreshInterval] = useState<number>(30);
+  const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
 
-  const fetchMetrics = useCallback(async (isManual = false) => {
+  const fetchAll = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
-    try {
-      const data = await api.system.serverMetrics();
-      setMetrics(data);
+    const [m, h] = await Promise.allSettled([api.system.serverMetrics(), api.team.health()]);
+    if (m.status === 'fulfilled') {
+      setMetrics(m.value);
+      setLoadError(null);
       setLastRefreshed(new Date());
-    } catch (err: any) {
-      if (isManual) {
-        addToast({ type: 'error', message: 'Failed to fetch server metrics: ' + (err.message || 'Network error') });
-      }
-    } finally {
-      setLoading(false);
-      if (isManual) setRefreshing(false);
+    } else {
+      const msg = errorMessage(m.reason, t('sys.sh_metrics_failed'));
+      setLoadError(msg);
+      if (isManual) toast.error(t('sys.sh_metrics_failed'), msg);
     }
-  }, [addToast]);
+    if (h.status === 'fulfilled') {
+      setHealth(h.value);
+      setHealthError(null);
+    } else {
+      setHealthError(errorMessage(h.reason, t('sys.health_failed')));
+    }
+    setLoading(false);
+    if (isManual) setRefreshing(false);
+  }, [t, toast]);
 
   useEffect(() => {
-    fetchMetrics(false);
-  }, [fetchMetrics]);
+    fetchAll(false);
+  }, [fetchAll]);
 
   useEffect(() => {
     if (autoRefreshInterval <= 0) return;
-    const timer = setInterval(() => {
-      fetchMetrics(false);
-    }, autoRefreshInterval * 1000);
+    const timer = setInterval(() => fetchAll(false), autoRefreshInterval * 1000);
     return () => clearInterval(timer);
-  }, [autoRefreshInterval, fetchMetrics]);
+  }, [autoRefreshInterval, fetchAll]);
 
   const handleClearCache = async () => {
     setClearingCache(true);
     try {
       const res = await api.system.clearCache();
-      addToast({ type: 'success', message: res.message || 'Server caches cleared successfully!' });
-      await fetchMetrics(false);
-    } catch (err: any) {
-      addToast({ type: 'error', message: 'Failed to clear cache: ' + (err.message || 'Error') });
+      toast.success(t('sys.sh_cache_cleared'), res.message);
+      await fetchAll(false);
+    } catch (err) {
+      toast.error(t('sys.sh_cache_failed'), errorMessage(err, t('common.action_failed')));
     } finally {
       setClearingCache(false);
     }
@@ -74,7 +96,7 @@ export function ServerHealth() {
 
   if (loading && !metrics) {
     return (
-      <div className="p-6 space-y-6">
+      <div className="p-6 space-y-6" aria-busy="true">
         <div className="flex items-center justify-between">
           <div className="h-8 w-48 bg-ink-800 rounded-lg animate-pulse" />
           <div className="h-10 w-32 bg-ink-800 rounded-lg animate-pulse" />
@@ -89,71 +111,74 @@ export function ServerHealth() {
     );
   }
 
-  const stressScore = metrics?.stress_score ?? 15;
-  const stressLevel = metrics?.stress_level ?? 'optimal';
+  if (!metrics && loadError) {
+    return <ErrorState message={loadError} onRetry={() => { setLoading(true); fetchAll(true); }} />;
+  }
+
+  const stressScore = metrics?.stress_score;
+  const stressLevel = metrics?.stress_level;
+  const tone = TONES[stressLevel === 'critical' ? 'rose' : stressLevel === 'moderate' ? 'amber' : stressLevel === 'optimal' ? 'emerald' : 'ink'];
+  const val = (v: unknown) => (v === undefined || v === null || v === '' ? DASH : String(v));
 
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-              <Server className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-ink-50">
-                {isRTL ? 'حالة الخادم والموارد الحية' : 'Server Health & Live Telemetry'}
-              </h1>
-              <p className="text-xs text-ink-400">
-                {isRTL ? 'مراقبة فورية لأداء المعالج، الذاكرة، وقواعد البيانات لشبكة أوونكس' : 'Real-time CPU, RAM, Disk, and Database telemetry across Ouonex host'}
-              </p>
-            </div>
+        <div className="flex items-center gap-2.5">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+            <Server className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-ink-50">{t('sys.sh_title')}</h1>
+            <p className="text-xs text-ink-400">{t('sys.sh_subtitle')}</p>
           </div>
         </div>
 
-        {/* Actions bar */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Auto Refresh Select */}
           <div className="flex items-center gap-2 px-3.5 min-h-[42px] rounded-xl bg-ink-950 border border-ink-750 text-xs text-ink-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
             <Clock className="w-4 h-4 text-ink-400" />
-            <span className="font-medium">{isRTL ? 'تحديث تلقائي:' : 'Auto:'}</span>
+            <span className="font-medium">{t('sys.sh_auto')}</span>
             <select
               value={autoRefreshInterval}
               onChange={(e) => setAutoRefreshInterval(Number(e.target.value))}
-              aria-label={isRTL ? 'معدل التحديث التلقائي' : 'Auto refresh interval'}
-              className="bg-transparent border-0 text-ink-100 font-bold focus:outline-none cursor-pointer pr-1"
+              aria-label={t('sys.sh_auto_interval')}
+              className="bg-transparent border-0 text-ink-100 font-bold focus:outline-none cursor-pointer pe-1"
             >
               <option value={10}>10s</option>
               <option value={30}>30s</option>
               <option value={60}>60s</option>
-              <option value={0}>{isRTL ? 'إيقاف' : 'Off'}</option>
+              <option value={0}>{t('sys.sh_off')}</option>
             </select>
           </div>
 
-          {/* Clear Cache Button */}
           <button
             onClick={handleClearCache}
             disabled={clearingCache}
             className="flex items-center gap-2 px-4 min-h-[42px] rounded-xl bg-ink-850 hover:bg-ink-800 text-ink-200 border border-ink-750 text-xs font-bold transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]"
           >
             <Trash2 className={`w-3.5 h-3.5 ${clearingCache ? 'animate-spin' : ''}`} />
-            <span>{clearingCache ? (isRTL ? 'جارٍ المسح...' : 'Clearing...') : (isRTL ? 'تفريغ الكاش' : 'Clear Cache')}</span>
+            <span>{clearingCache ? t('sys.sh_clearing') : t('sys.sh_clear_cache')}</span>
           </button>
 
-          {/* Refresh Button */}
           <button
-            onClick={() => fetchMetrics(true)}
+            onClick={() => fetchAll(true)}
             disabled={refreshing}
             className="btn-primary flex items-center gap-2 px-4 min-h-[42px] rounded-xl text-xs font-bold shadow-md transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>{refreshing ? (isRTL ? 'تحديث...' : 'Refreshing...') : (isRTL ? 'تحديث الآن' : 'Refresh')}</span>
+            <span>{refreshing ? t('sys.sh_refreshing') : t('common.refresh')}</span>
           </button>
         </div>
       </div>
 
-      {/* Alerts Bar if any */}
+      {loadError && metrics && (
+        <div role="alert" className="flex items-center gap-2 p-3 rounded-xl border bg-rose-500/10 border-rose-500/30 text-rose-300 text-xs">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{t('sys.sh_stale', { msg: loadError })}</span>
+        </div>
+      )}
+
+      {/* Alerts from the backend */}
       {metrics?.alerts && metrics.alerts.length > 0 && (
         <div className="space-y-2">
           {metrics.alerts.map((alert, idx) => (
@@ -179,83 +204,53 @@ export function ServerHealth() {
 
       {/* Hero Stress Card */}
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-ink-900 via-ink-900 to-ink-950 border border-ink-800 p-6 shadow-xl">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-brand-500/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute top-0 end-0 w-96 h-96 bg-brand-500/5 rounded-full blur-3xl pointer-events-none" />
 
         <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-3">
-              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
-                stressLevel === 'critical'
-                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse'
-                  : stressLevel === 'moderate'
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-              }`}>
-                <span className={`w-2 h-2 rounded-full ${stressLevel === 'critical' ? 'bg-rose-400' : stressLevel === 'moderate' ? 'bg-amber-400' : 'bg-emerald-400'}`} />
-                {isRTL ? metrics?.stress_status_ar : metrics?.stress_status_en}
+              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${tone.badge} ${stressLevel === 'critical' ? 'animate-pulse' : ''}`}>
+                <span className={`w-2 h-2 rounded-full ${tone.dot}`} />
+                {val(isRTL ? metrics?.stress_status_ar : metrics?.stress_status_en)}
               </span>
               <span className="text-2xs text-ink-400">
-                {isRTL ? 'آخر فحص:' : 'Last sync:'} {lastRefreshed.toLocaleTimeString()}
+                {t('sys.sh_last_sync')} {lastRefreshed ? lastRefreshed.toLocaleTimeString(locale === 'ar' ? 'ar-EG' : 'en-US') : DASH}
               </span>
             </div>
-            <h2 className="text-2xl font-black text-ink-50">
-              {isRTL ? 'مؤشر استقرار الخادم الإجمالي' : 'Overall Host Stress Index'}
-            </h2>
-            <p className="text-xs text-ink-400 max-w-xl">
-              {isRTL
-                ? 'خوارزمية قياس الضغط التراكمي تجمع بين استهلاك الذاكرة العشوائية RAM ومعدل معالجة الأنوية ومساحة القرص لضمان استقرار كامل تطبيقات OUONEX.'
-                : 'Weighted health algorithm monitoring CPU, RAM, and Disk to guarantee optimal uptime across all customer apps.'}
-            </p>
+            <h2 className="text-2xl font-black text-ink-50">{t('sys.sh_stress_title')}</h2>
+            <p className="text-xs text-ink-400 max-w-xl">{t('sys.sh_stress_desc')}</p>
 
-            {/* Quick Specs Pills */}
-            <div className="flex flex-wrap items-center gap-2 pt-2">
-              <span className="px-2.5 py-1 rounded-lg bg-ink-800/60 border border-ink-700/60 text-2xs text-ink-300">
-                OS: <span className="font-semibold text-ink-100">{metrics?.system.os_name || 'Linux'}</span>
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-ink-800/60 border border-ink-700/60 text-2xs text-ink-300">
-                PHP: <span className="font-semibold text-ink-100">{metrics?.system.php_version || '8.2'}</span>
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-ink-800/60 border border-ink-700/60 text-2xs text-ink-300">
-                Laravel: <span className="font-semibold text-ink-100">v{metrics?.system.laravel_version}</span>
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-ink-800/60 border border-ink-700/60 text-2xs text-ink-300">
-                Uptime: <span className="font-semibold text-emerald-400">{metrics?.system.uptime_human}</span>
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-ink-800/60 border border-ink-700/60 text-2xs text-ink-300">
-                IP: <span className="font-semibold text-ink-100">{metrics?.system.server_ip}</span>
-              </span>
+            <div className="flex flex-wrap items-center gap-2 pt-2" dir="ltr">
+              <Pill label="OS" value={val(metrics?.system?.os_name)} />
+              <Pill label="PHP" value={val(metrics?.system?.php_version)} />
+              <Pill label="Laravel" value={metrics?.system?.laravel_version ? `v${metrics.system.laravel_version}` : DASH} />
+              <Pill label="Uptime" value={val(metrics?.system?.uptime_human)} accent />
+              <Pill label="IP" value={val(metrics?.system?.server_ip)} />
             </div>
           </div>
 
-          {/* Stress Score Gauge Display */}
           <div className="flex items-center gap-4 bg-ink-950/60 border border-ink-800/80 p-5 rounded-2xl shrink-0">
             <div className="text-center">
-              <div className="text-3xl font-black text-ink-50 flex items-center justify-center gap-1">
-                {stressScore}
+              <div className="text-3xl font-black text-ink-50 flex items-center justify-center gap-1 tabular-nums" dir="ltr">
+                {stressScore ?? DASH}
                 <span className="text-sm font-normal text-ink-400">/ 100</span>
               </div>
-              <p className="text-2xs text-ink-400 mt-0.5">{isRTL ? 'درجة الضغط الحالية' : 'Stress Score'}</p>
+              <p className="text-2xs text-ink-400 mt-0.5">{t('sys.sh_stress_score')}</p>
             </div>
             <div className="w-16 h-16 relative flex items-center justify-center">
-              <svg className="w-16 h-16 -rotate-90" viewBox="0 0 36 36">
-                <path
-                  className="text-ink-800"
-                  strokeWidth="3.5"
-                  stroke="currentColor"
-                  fill="none"
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                />
-                <path
-                  className={stressLevel === 'critical' ? 'text-rose-500' : stressLevel === 'moderate' ? 'text-amber-500' : 'text-emerald-500'}
-                  strokeDasharray={`${Math.min(100, Math.max(5, stressScore))}, 100`}
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  stroke="currentColor"
-                  fill="none"
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                />
+              <svg className="w-16 h-16 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
+                <path className="text-ink-800" strokeWidth="3.5" stroke="currentColor" fill="none"
+                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                {stressScore !== undefined && (
+                  <path
+                    className={tone.ring}
+                    strokeDasharray={`${Math.min(100, Math.max(2, stressScore))}, 100`}
+                    strokeWidth="3.5" strokeLinecap="round" stroke="currentColor" fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
+                )}
               </svg>
-              <Zap className={`w-5 h-5 absolute ${stressLevel === 'critical' ? 'text-rose-400' : stressLevel === 'moderate' ? 'text-amber-400' : 'text-emerald-400'}`} />
+              <Zap className={`w-5 h-5 absolute ${tone.icon}`} />
             </div>
           </div>
         </div>
@@ -263,99 +258,34 @@ export function ServerHealth() {
 
       {/* 4 Core Metric Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* CPU */}
-        <div className="card p-5 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4 hover:border-ink-700/80 transition-all duration-200">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/25 flex items-center justify-center shrink-0 shadow-soft">
-                <Cpu className="w-4 h-4 text-blue-400" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-ink-100">CPU Usage</p>
-                <p className="text-2xs text-ink-400 mt-0.5">{metrics?.cpu.cores} Cores</p>
-              </div>
-            </div>
-            <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border tabular-nums ${getStatusColor(metrics?.cpu.usage_percent ?? 0)}`}>
-              {metrics?.cpu.usage_percent}%
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            <div className="h-2 w-full bg-ink-800/80 rounded-full overflow-hidden p-0.5 border border-ink-750">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ease-out ${getProgressColor(metrics?.cpu.usage_percent ?? 0)}`}
-                style={{ width: `${Math.min(100, metrics?.cpu.usage_percent ?? 0)}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-2xs text-ink-400 pt-1">
-              <span>Load 1m: <b className="text-ink-200 font-mono">{metrics?.cpu.load_1m}</b></span>
-              <span>5m: <b className="text-ink-200 font-mono">{metrics?.cpu.load_5m}</b></span>
-              <span>15m: <b className="text-ink-200 font-mono">{metrics?.cpu.load_15m}</b></span>
-            </div>
-          </div>
-        </div>
-
-        {/* RAM */}
-        <div className="card p-5 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4 hover:border-ink-700/80 transition-all duration-200">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/25 flex items-center justify-center shrink-0 shadow-soft">
-                <Activity className="w-4 h-4 text-purple-400" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-ink-100">RAM Memory</p>
-                <p className="text-2xs text-ink-400 mt-0.5">{metrics?.memory.used_formatted} / {metrics?.memory.total_formatted}</p>
-              </div>
-            </div>
-            <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border tabular-nums ${getStatusColor(metrics?.memory.usage_percent ?? 0)}`}>
-              {metrics?.memory.usage_percent}%
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            <div className="h-2 w-full bg-ink-800/80 rounded-full overflow-hidden p-0.5 border border-ink-750">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ease-out ${getProgressColor(metrics?.memory.usage_percent ?? 0)}`}
-                style={{ width: `${Math.min(100, metrics?.memory.usage_percent ?? 0)}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-2xs text-ink-400 pt-1">
-              <span>Free: <b className="text-ink-200 font-mono">{metrics?.memory.free_formatted}</b></span>
-              <span>PHP Peak: <b className="text-ink-200 font-mono">{metrics?.memory.php_peak_formatted}</b></span>
-            </div>
-          </div>
-        </div>
-
-        {/* Disk Storage */}
-        <div className="card p-5 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4 hover:border-ink-700/80 transition-all duration-200">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center shrink-0 shadow-soft">
-                <HardDrive className="w-4 h-4 text-amber-400" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-ink-100">Disk Storage</p>
-                <p className="text-2xs text-ink-400 mt-0.5">{metrics?.storage.used_formatted} / {metrics?.storage.total_formatted}</p>
-              </div>
-            </div>
-            <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border tabular-nums ${getStatusColor(metrics?.storage.usage_percent ?? 0)}`}>
-              {metrics?.storage.usage_percent}%
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            <div className="h-2 w-full bg-ink-800/80 rounded-full overflow-hidden p-0.5 border border-ink-750">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ease-out ${getProgressColor(metrics?.storage.usage_percent ?? 0)}`}
-                style={{ width: `${Math.min(100, metrics?.storage.usage_percent ?? 0)}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-2xs text-ink-400 pt-1">
-              <span>Free: <b className="text-ink-200 font-mono">{metrics?.storage.free_formatted}</b></span>
-              <span>Uploads: <b className="text-ink-200 font-mono">{metrics?.storage.uploads_formatted}</b></span>
-            </div>
-          </div>
-        </div>
+        <MetricCard
+          icon={<Cpu className="w-4 h-4 text-blue-400" />} tone="blue"
+          title={t('sys.sh_cpu')} subtitle={metrics?.cpu ? t('sys.sh_cores', { n: metrics.cpu.cores }) : DASH}
+          percent={metrics?.cpu?.usage_percent} getStatusColor={getStatusColor} getProgressColor={getProgressColor}
+          footer={<>
+            <span>{t('sys.sh_load')} 1m: <b className="text-ink-200 font-mono">{val(metrics?.cpu?.load_1m)}</b></span>
+            <span>5m: <b className="text-ink-200 font-mono">{val(metrics?.cpu?.load_5m)}</b></span>
+            <span>15m: <b className="text-ink-200 font-mono">{val(metrics?.cpu?.load_15m)}</b></span>
+          </>}
+        />
+        <MetricCard
+          icon={<Activity className="w-4 h-4 text-purple-400" />} tone="purple"
+          title={t('sys.sh_ram')} subtitle={`${val(metrics?.memory?.used_formatted)} / ${val(metrics?.memory?.total_formatted)}`}
+          percent={metrics?.memory?.usage_percent} getStatusColor={getStatusColor} getProgressColor={getProgressColor}
+          footer={<>
+            <span>{t('sys.sh_free')}: <b className="text-ink-200 font-mono">{val(metrics?.memory?.free_formatted)}</b></span>
+            <span>{t('sys.sh_php_peak')}: <b className="text-ink-200 font-mono">{val(metrics?.memory?.php_peak_formatted)}</b></span>
+          </>}
+        />
+        <MetricCard
+          icon={<HardDrive className="w-4 h-4 text-amber-400" />} tone="amber"
+          title={t('sys.sh_disk')} subtitle={`${val(metrics?.storage?.used_formatted)} / ${val(metrics?.storage?.total_formatted)}`}
+          percent={metrics?.storage?.usage_percent} getStatusColor={getStatusColor} getProgressColor={getProgressColor}
+          footer={<>
+            <span>{t('sys.sh_free')}: <b className="text-ink-200 font-mono">{val(metrics?.storage?.free_formatted)}</b></span>
+            <span>{t('sys.sh_uploads')}: <b className="text-ink-200 font-mono">{val(metrics?.storage?.uploads_formatted)}</b></span>
+          </>}
+        />
 
         {/* Database */}
         <div className="card p-5 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4 hover:border-ink-700/80 transition-all duration-200">
@@ -365,79 +295,138 @@ export function ServerHealth() {
                 <Database className="w-4 h-4 text-emerald-400" />
               </div>
               <div>
-                <p className="text-xs font-bold text-ink-100">Database Engine</p>
-                <p className="text-2xs text-ink-400 mt-0.5">{metrics?.database.driver.toUpperCase()}</p>
+                <p className="text-xs font-bold text-ink-100">{t('sys.sh_db')}</p>
+                <p className="text-2xs text-ink-400 mt-0.5">{metrics?.database?.driver ? metrics.database.driver.toUpperCase() : DASH}</p>
               </div>
             </div>
-            <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 rounded-full tabular-nums">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              {metrics?.database.ping_ms} ms
+            <span className={`flex items-center gap-1.5 text-xs font-bold px-2.5 py-0.5 rounded-full tabular-nums border ${metrics?.database?.connected ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30' : 'text-rose-300 bg-rose-500/15 border-rose-500/30'}`}>
+              <span className={`w-2 h-2 rounded-full ${metrics?.database?.connected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+              {metrics?.database?.ping_ms !== undefined ? `${metrics.database.ping_ms} ms` : DASH}
             </span>
           </div>
 
           <div className="space-y-2 pt-1">
             <div className="flex items-center justify-between text-2xs text-ink-400">
-              <span>DB Size:</span>
-              <span className="font-bold text-ink-100 font-mono">{metrics?.database.size_formatted}</span>
+              <span>{t('sys.sh_db_size')}</span>
+              <span className="font-bold text-ink-100 font-mono">{val(metrics?.database?.size_formatted)}</span>
             </div>
             <div className="flex items-center justify-between text-2xs text-ink-400">
-              <span>Connection Status:</span>
-              <span className="font-bold text-emerald-400">{metrics?.database.connected ? 'Connected' : 'Offline'}</span>
+              <span>{t('sys.sh_db_conn')}</span>
+              <span className={`font-bold ${metrics?.database?.connected ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {metrics?.database ? (metrics.database.connected ? t('sys.connected') : t('sys.offline')) : DASH}
+              </span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Services Connectivity Table */}
+      {/* Services Connectivity Table (GET /admin/health) */}
       <div className="card rounded-2xl border border-ink-800/80 overflow-hidden shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
         <div className="px-5 py-4 border-b border-ink-800/80 bg-ink-950/40 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Globe className="w-4 h-4 text-brand-400" />
-            <h3 className="text-sm font-bold text-ink-100">
-              {isRTL ? 'حالة اتصال واجهات التطبيقات والخدمات' : 'Ecosystem Services & Nodes'}
-            </h3>
+            <h3 className="text-sm font-bold text-ink-100">{t('sys.sh_services')}</h3>
           </div>
-          <span className="text-2xs text-ink-400">
-            {metrics?.services.length || 0} {isRTL ? 'خدمات نشطة' : 'services monitored'}
-          </span>
+          <span className="text-2xs text-ink-400">{t('sys.sh_services_count', { n: health.length })}</span>
         </div>
 
+        {healthError && (
+          <p role="alert" className="px-5 py-3 text-xs text-rose-300 bg-rose-500/5 border-b border-rose-500/20">{healthError}</p>
+        )}
+
         <div className="overflow-x-auto">
-          <table className="w-full text-left">
+          <table className="w-full text-start">
             <thead>
               <tr className="border-b border-ink-800/80 bg-ink-950/40 text-2xs font-semibold text-ink-400 uppercase tracking-wider">
-                <th className="px-5 py-3">{isRTL ? 'الخدمة' : 'Service Name'}</th>
-                <th className="px-5 py-3">{isRTL ? 'الحالة' : 'Status'}</th>
-                <th className="px-5 py-3">{isRTL ? 'زمن الاستجابة' : 'Latency'}</th>
-                <th className="px-5 py-3">{isRTL ? 'آخر فحص' : 'Last Checked'}</th>
+                <th className="px-5 py-3 text-start">{t('sys.sh_th_service')}</th>
+                <th className="px-5 py-3 text-start">{t('common.status')}</th>
+                <th className="px-5 py-3 text-start">{t('sys.sh_th_latency')}</th>
+                <th className="px-5 py-3 text-start">{t('sys.sh_th_checked')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ink-800/60 text-xs">
-              {metrics?.services.map((svc) => (
-                <tr key={svc.id} className="hover:bg-ink-850/40 transition">
+              {health.length === 0 && !healthError && (
+                <tr><td colSpan={4} className="px-5 py-6 text-center text-ink-500">{t('chart.no_data')}</td></tr>
+              )}
+              {health.map((svc) => (
+                <tr key={svc.product} className="hover:bg-ink-850/40 transition">
                   <td className="px-5 py-3.5 font-medium text-ink-100">
-                    <div>
-                      <p>{isRTL && svc.name_ar ? svc.name_ar : svc.name}</p>
-                      <p className="text-2xs text-ink-500 font-mono">{svc.id}</p>
+                    <div className="flex items-center gap-2">
+                      {svc.product === 'sms_gateway' ? <Smartphone className="w-4 h-4 text-ink-400" /> : <Activity className="w-4 h-4 text-ink-400" />}
+                      <div>
+                        <p>{formatHealthName(svc, locale)}</p>
+                        <p className="text-2xs text-ink-500 font-mono">{svc.product}</p>
+                      </div>
                     </div>
                   </td>
                   <td className="px-5 py-3.5">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-2xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      {svc.reachable ? (isRTL ? 'متصل وجاهز' : 'Operational') : (isRTL ? 'غير متاح' : 'Down')}
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-2xs font-semibold border ${svc.reachable ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border-rose-500/20'}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${svc.reachable ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+                      {svc.reachable ? t('sys.operational') : t('sys.down')}
                     </span>
                   </td>
                   <td className="px-5 py-3.5 font-mono text-ink-300">
-                    <span className="font-semibold text-ink-100">{svc.latency_ms}</span> ms
+                    {svc.product === 'sms_gateway'
+                      ? <span>{t('health.battery')} <b className="text-ink-100">{svc.latency_ms}%</b></span>
+                      : <span><b className="text-ink-100">{svc.latency_ms}</b> ms</span>}
                   </td>
                   <td className="px-5 py-3.5 text-ink-400">
-                    {new Date(svc.last_sync).toLocaleTimeString()}
+                    {svc.last_sync ? timeAgo(svc.last_sync, locale) : DASH}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function Pill({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+  return (
+    <span className="px-2.5 py-1 rounded-lg bg-ink-800/60 border border-ink-700/60 text-2xs text-ink-300">
+      {label}: <span className={`font-semibold ${accent ? 'text-emerald-400' : 'text-ink-100'}`}>{value}</span>
+    </span>
+  );
+}
+
+function MetricCard({ icon, tone, title, subtitle, percent, footer, getStatusColor, getProgressColor }: {
+  icon: ReactNode;
+  tone: 'blue' | 'purple' | 'amber';
+  title: string;
+  subtitle: string;
+  percent?: number;
+  footer: ReactNode;
+  getStatusColor: (p: number) => string;
+  getProgressColor: (p: number) => string;
+}) {
+  const p = typeof percent === 'number' ? percent : null;
+  const toneCls = tone === 'blue' ? 'bg-blue-500/10 border-blue-500/25' : tone === 'purple' ? 'bg-purple-500/10 border-purple-500/25' : 'bg-amber-500/10 border-amber-500/25';
+  return (
+    <div className="card p-5 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4 hover:border-ink-700/80 transition-all duration-200">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 shadow-soft ${toneCls}`}>
+            {icon}
+          </div>
+          <div>
+            <p className="text-xs font-bold text-ink-100">{title}</p>
+            <p className="text-2xs text-ink-400 mt-0.5" dir="ltr">{subtitle}</p>
+          </div>
+        </div>
+        <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border tabular-nums ${p !== null ? getStatusColor(p) : 'text-ink-400 border-ink-700'}`}>
+          {p !== null ? `${p}%` : DASH}
+        </span>
+      </div>
+      <div className="space-y-2">
+        <div className="h-2 w-full bg-ink-800/80 rounded-full overflow-hidden p-0.5 border border-ink-750">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ease-out ${getProgressColor(p ?? 0)}`}
+            style={{ width: `${Math.min(100, p ?? 0)}%` }}
+          />
+        </div>
+        <div className="flex items-center justify-between text-2xs text-ink-400 pt-1">{footer}</div>
       </div>
     </div>
   );

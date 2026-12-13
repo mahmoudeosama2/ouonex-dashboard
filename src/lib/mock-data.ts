@@ -307,7 +307,7 @@ export function aiScans(filters?: { from?: string; to?: string; product?: Produc
   return { data: rows.slice(start, start + per_page), meta: { page, per_page, total } };
 }
 
-export function aiUsageSummary(filters?: { from?: string; to?: string }): AIUsageSummary {
+export function aiUsageSummary(): AIUsageSummary {
   const costOverTime: { date: string; cost: number }[] = [];
   for (let d = 29; d >= 0; d--) {
     costOverTime.push({
@@ -431,13 +431,13 @@ export function userDetail(id: string): UserSearchResult | undefined {
   return getOrCreateMockUsers().find(u => u.id === id);
 }
 
-export function updateMockUser(id: string, data: Record<string, unknown>): { status: string; message: string; data: any } {
+export function updateMockUser(id: string, data: Record<string, unknown>): { status: string; message: string; data: UserSearchResult | undefined } {
   const u = getOrCreateMockUsers().find(user => user.id === id);
   if (u) {
     if (data.name) u.name = String(data.name);
     if (data.email) u.email = String(data.email);
     if (data.phone) u.phone = String(data.phone);
-    if (data.status) u.status = data.status as any;
+    if (data.status) u.status = data.status as UserSearchResult['status'];
   }
   return { status: 'success', message: 'User updated', data: u };
 }

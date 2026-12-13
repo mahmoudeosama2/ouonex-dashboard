@@ -7,8 +7,9 @@ import {
 import { useRole } from '@/context/RoleContext';
 import { useAuth } from '@/context/AuthContext';
 import { useLocale } from '@/context/LocaleContext';
-import { canAccess, type PageKey } from '@/lib/rbac';
-import { ROLES } from '@/lib/rbac';
+import { useToast } from '@/context/ToastContext';
+import { ROLES, type PageKey } from '@/lib/rbac';
+import { errorMessage } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import { handlePageHover } from '@/lib/pagePrefetch';
 
@@ -45,11 +46,30 @@ interface Props {
 }
 
 export function Layout({ current, onNavigate, children, pendingCount = 0, supportCount = 0 }: Props) {
-  const { role, setRole, actorName, can, isOwner } = useRole();
-  const { logout } = useAuth();
-  const { t, locale, toggle, isRTL } = useLocale();
+  const { role, setRole, actorName, can } = useRole();
+  const { logout, role: authRole } = useAuth();
+  const { t, locale, toggle } = useLocale();
+  const toast = useToast();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [roleMenu, setRoleMenu] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  // The "view as" switcher is a UI preview only (the backend still enforces the signed-in role).
+  // It is offered solely to accounts whose *authenticated* role is owner, so switching to a
+  // lower role and back never depends on the currently previewed role, and nobody else can
+  // ever pick "owner" from it.
+  const realOwner = authRole === 'owner' || (authRole as string | null) === 'super_admin';
+
+  const handleLogout = async () => {
+    setRoleMenu(false);
+    setSigningOut(true);
+    try {
+      await logout();
+    } catch (err) {
+      toast.error(t('logout.failed'), errorMessage(err, ''));
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   const visible = NAV.filter(n => can(n.key));
 
@@ -87,7 +107,7 @@ export function Layout({ current, onNavigate, children, pendingCount = 0, suppor
               <span className={`transition-transform duration-200 group-hover:scale-110 ${active ? 'text-brand-400' : 'text-ink-400 group-hover:text-ink-200'}`}>
                 {item.icon}
               </span>
-              <span className="flex-1 text-start">{t('nav.' + item.key, { en: item.label, ar: item.label } as any)}</span>
+              <span className="flex-1 text-start">{t('nav.' + item.key)}</span>
               {isFinance && pendingCount > 0 && (
                 <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-warning-500 text-ink-970 text-2xs font-black animate-pulse shadow-sm">
                   {pendingCount}
@@ -120,15 +140,22 @@ export function Layout({ current, onNavigate, children, pendingCount = 0, suppor
   return (
     <div className="min-h-screen bg-ink-970 flex">
       {/* Desktop sidebar */}
-      <aside className="hidden lg:flex w-64 shrink-0 bg-ink-900 border-r border-ink-800 sticky top-0 h-screen">
+      <aside className="hidden lg:flex w-64 shrink-0 bg-ink-900 border-e border-ink-800 sticky top-0 h-screen">
         {sidebar}
       </aside>
 
       {/* Mobile sidebar */}
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-[70] flex">
-          <div className="absolute inset-0 bg-ink-970/80 backdrop-blur-md animate-fade-in" onClick={() => setMobileOpen(false)} />
-          <div className="relative w-72 bg-ink-900 border-r border-ink-800 shadow-2xl animate-slide-in-right h-full">
+          <div className="absolute inset-0 bg-ink-970/80 backdrop-blur-md animate-fade-in" onClick={() => setMobileOpen(false)} aria-hidden="true" />
+          <div role="dialog" aria-modal="true" aria-label={t('sys.nav_menu')} className="relative w-72 bg-ink-900 border-e border-ink-800 shadow-2xl animate-slide-in-right h-full">
+            <button
+              onClick={() => setMobileOpen(false)}
+              aria-label={t('common.close')}
+              className="absolute top-3 end-3 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-ink-400 hover:text-ink-100 hover:bg-ink-800/80"
+            >
+              <X className="w-4 h-4" />
+            </button>
             {sidebar}
           </div>
         </div>
@@ -139,16 +166,17 @@ export function Layout({ current, onNavigate, children, pendingCount = 0, suppor
         {/* Topbar */}
         <header className="h-16 border-b border-ink-800 bg-ink-900/60 backdrop-blur-md sticky top-0 z-40 flex items-center justify-between px-4 lg:px-6">
           <div className="flex items-center gap-3">
-            <button onClick={() => setMobileOpen(true)} className="lg:hidden min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl hover:bg-ink-800/80 text-ink-300 transition-all active:scale-95 cursor-pointer">
+            <button onClick={() => setMobileOpen(true)} aria-label={t('sys.open_menu')} aria-expanded={mobileOpen} className="lg:hidden min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl hover:bg-ink-800/80 text-ink-300 transition-all active:scale-95 cursor-pointer">
               <Menu className="w-5 h-5" />
             </button>
             <div className="relative hidden md:block">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500 pointer-events-none" />
+              <Search className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500 pointer-events-none" />
               <input
                 type="text"
                 placeholder={t('topbar.search')}
                 onFocus={() => onNavigate('users')}
-                className="input pl-9 min-h-[42px] rounded-xl w-72 lg:w-80 cursor-pointer bg-ink-950/60 border border-ink-800 focus:border-brand-500/50 text-xs text-ink-200 hover:bg-ink-950/90 transition-all"
+                aria-label={t('topbar.search')}
+                className="input ps-9 min-h-[42px] rounded-xl w-72 lg:w-80 cursor-pointer bg-ink-950/60 border border-ink-800 focus:border-brand-500/50 text-xs text-ink-200 hover:bg-ink-950/90 transition-all"
                 readOnly
               />
             </div>
@@ -158,17 +186,25 @@ export function Layout({ current, onNavigate, children, pendingCount = 0, suppor
             <button
               onClick={toggle}
               className="flex items-center gap-2 min-h-[42px] px-3.5 py-1.5 rounded-xl border border-ink-800 hover:border-brand-500/40 bg-ink-950/70 hover:bg-ink-800/70 text-xs font-bold text-ink-200 hover:text-ink-50 transition-all duration-200 active:scale-95 shadow-soft cursor-pointer"
-              title={locale === 'ar' ? 'Switch to English' : 'التحويل إلى العربية'}
+              title={t('sys.switch_language')}
+              aria-label={t('sys.switch_language')}
+              lang={locale === 'ar' ? 'en' : 'ar'}
             >
-              <Globe2 className="w-4 h-4 text-brand-400" />
+              <Globe2 className="w-4 h-4 text-brand-400" aria-hidden="true" />
+              {/* Each language's own name is shown in that language on purpose. */}
               <span>{locale === 'ar' ? 'English' : 'العربية'}</span>
             </button>
 
             {/* Notification Bell with physics micro-interaction */}
-            <button className="min-w-[42px] min-h-[42px] rounded-xl flex items-center justify-center hover:bg-ink-800/80 text-ink-300 hover:text-ink-100 active:scale-90 transition-all duration-200 relative group cursor-pointer">
+            <button
+              onClick={() => { if (can('finance')) onNavigate('finance'); }}
+              aria-label={pendingCount > 0 ? t('sys.notifications_pending', { n: pendingCount }) : t('sys.notifications')}
+              title={pendingCount > 0 ? t('sys.notifications_pending', { n: pendingCount }) : t('sys.notifications')}
+              className="min-w-[42px] min-h-[42px] rounded-xl flex items-center justify-center hover:bg-ink-800/80 text-ink-300 hover:text-ink-100 active:scale-90 transition-all duration-200 relative group cursor-pointer"
+            >
               <Bell className="w-[18px] h-[18px] transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110" />
               {pendingCount > 0 && (
-                <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-warning-400 ring-2 ring-ink-900 animate-pulse" />
+                <span className="absolute top-2.5 end-2.5 w-2 h-2 rounded-full bg-warning-400 ring-2 ring-ink-900 animate-pulse" />
               )}
             </button>
 
@@ -176,7 +212,10 @@ export function Layout({ current, onNavigate, children, pendingCount = 0, suppor
             <div className="relative">
               <button
                 onClick={() => setRoleMenu(v => !v)}
-                className="flex items-center gap-2.5 pl-2.5 pr-3.5 min-h-[42px] rounded-xl hover:bg-ink-800/80 transition-all active:scale-95 border border-transparent hover:border-ink-800/80 cursor-pointer"
+                aria-haspopup="menu"
+                aria-expanded={roleMenu}
+                aria-label={t('sys.account_menu')}
+                className="flex items-center gap-2.5 ps-2.5 pe-3.5 min-h-[42px] rounded-xl hover:bg-ink-800/80 transition-all active:scale-95 border border-transparent hover:border-ink-800/80 cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white bg-brand-600 shadow-sm border border-white/10">
                   {actorName.split(' ').map(w => w[0]).join('').slice(0, 2)}
@@ -190,14 +229,16 @@ export function Layout({ current, onNavigate, children, pendingCount = 0, suppor
               {roleMenu && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setRoleMenu(false)} />
-                  <div className={`absolute top-full mt-2 w-72 max-w-[calc(100vw-2rem)] card rounded-2xl border border-ink-700/80 shadow-2xl z-50 p-2.5 bg-ink-900/95 backdrop-blur-xl animate-scale-in shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] ${isRTL ? 'left-0 right-auto' : 'right-0 left-auto'}`}>
-                    {isOwner ? (
+                  <div className={`absolute top-full mt-2 w-72 max-w-[calc(100vw-2rem)] card rounded-2xl border border-ink-700/80 shadow-2xl z-50 p-2.5 bg-ink-900/95 backdrop-blur-xl animate-scale-in shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] end-0`}>
+                    {realOwner ? (
                       <>
-                        <p className="text-2xs font-semibold text-ink-400 uppercase tracking-wide px-3 py-2">{t('topbar.switch_role')}</p>
+                        <p className="text-2xs font-semibold text-ink-400 uppercase tracking-wide px-3 pt-2">{t('topbar.switch_role')}</p>
+                        <p className="text-2xs text-ink-500 px-3 pb-2">{t('sys.role_preview_note')}</p>
                         {ROLES.map(r => (
                           <button
                             key={r.id}
                             onClick={() => { setRole(r.id); setRoleMenu(false); }}
+                            aria-pressed={role === r.id}
                             className={`w-full min-h-[44px] flex items-start gap-3 px-3 py-2.5 rounded-xl text-start transition-all active:scale-[0.98] cursor-pointer ${role === r.id ? 'bg-brand-600/15 border border-brand-500/30' : 'hover:bg-ink-800/60'}`}
                           >
                             <div className="flex-1">
@@ -215,8 +256,8 @@ export function Layout({ current, onNavigate, children, pendingCount = 0, suppor
                       </div>
                     )}
                     <div className="border-t border-ink-800/80 mt-1.5 pt-1.5">
-                      <button onClick={() => { logout(); }} className="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-ink-300 hover:text-danger-400 hover:bg-danger-500/10 transition-colors active:scale-95 cursor-pointer">
-                        <LogOut className="w-4 h-4" /> {t('topbar.sign_out')}
+                      <button onClick={handleLogout} disabled={signingOut} className="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-ink-300 hover:text-danger-400 hover:bg-danger-500/10 transition-colors active:scale-95 cursor-pointer disabled:opacity-50">
+                        <LogOut className="w-4 h-4 rtl:-scale-x-100" aria-hidden="true" /> {t('topbar.sign_out')}
                       </button>
                     </div>
                   </div>

@@ -17,6 +17,76 @@ export function egp(n: number, precise = false): string {
   return precise ? EGP_precise.format(n) : EGP.format(n);
 }
 
+/**
+ * DASH-05: format an amount with the record's own currency (falls back to EGP).
+ * Never assume EGP when the record carries a currency (SAR, AED, USD...).
+ */
+const moneyCache = new Map<string, Intl.NumberFormat>();
+export function money(n: number | string | null | undefined, currency?: string | null, opts?: { precise?: boolean; maxFraction?: number }): string {
+  const value = typeof n === 'string' ? Number(n) : (n ?? 0);
+  const cur = (currency || 'EGP').toUpperCase();
+  const minF = opts?.precise ? 2 : 0;
+  const maxF = opts?.maxFraction ?? (opts?.precise ? 2 : 0);
+  const key = `${cur}|${minF}|${maxF}`;
+  let fmt = moneyCache.get(key);
+  if (!fmt) {
+    try {
+      fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: cur, minimumFractionDigits: minF, maximumFractionDigits: Math.max(minF, maxF) });
+    } catch {
+      fmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: minF, maximumFractionDigits: Math.max(minF, maxF) });
+      const f = fmt;
+      return `${cur} ${f.format(Number.isFinite(value) ? value : 0)}`;
+    }
+    moneyCache.set(key, fmt);
+  }
+  return fmt.format(Number.isFinite(value) ? value : 0);
+}
+
+/** DASH-05: AI provider cost is billed in USD and is usually fractional (e.g. $0.0042). */
+export function usd(n: number | null | undefined): string {
+  const v = Number(n ?? 0);
+  const abs = Math.abs(v);
+  const digits = abs === 0 ? 2 : abs < 0.01 ? 4 : abs < 1 ? 3 : 2;
+  return money(v, 'USD', { precise: true, maxFraction: digits });
+}
+
+/** Groups amounts by currency so mixed currencies are never summed together. */
+export function sumByCurrency<T>(rows: T[], amount: (r: T) => number, currency: (r: T) => string | null | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of rows) {
+    const c = (currency(r) || 'EGP').toUpperCase();
+    out[c] = (out[c] ?? 0) + (Number(amount(r)) || 0);
+  }
+  return out;
+}
+
+/** Renders a per-currency total map like "EGP 1,200 · SAR 300". */
+export function formatCurrencyTotals(totals: Record<string, number>, compact = false): string {
+  const entries = Object.entries(totals).filter(([, v]) => v !== 0);
+  if (entries.length === 0) return money(0, 'EGP');
+  return entries.map(([c, v]) => (compact ? compactMoney(v, c) : money(v, c))).join(' · ');
+}
+
+export function compactMoney(n: number, currency?: string | null): string {
+  const cur = (currency || 'EGP').toUpperCase();
+  if (Math.abs(n) >= 1_000_000) return `${cur} ${(n / 1_000_000).toFixed(1)}M`;
+  if (Math.abs(n) >= 1_000) return `${cur} ${(n / 1_000).toFixed(1)}K`;
+  return money(n, cur);
+}
+
+/** DASH-05: YYYY-MM-DD in the browser's local timezone (toISOString() is UTC and can be "yesterday"). */
+export function localDateISO(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function addDaysLocalISO(days: number, from: Date = new Date()): string {
+  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + days);
+  return localDateISO(d);
+}
+
 export function compactEGP(n: number): string {
   if (n >= 1_000_000) return `EGP ${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `EGP ${(n / 1_000).toFixed(1)}K`;

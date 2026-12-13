@@ -4,8 +4,8 @@ export type { PageKey } from './rbac';
 export type Product = 'dawaty' | 'digital_menu' | 'cv_maker' | 'qr_me';
 
 export type PaymentStatus = 'pending_review' | 'paid' | 'rejected';
-export type InvitationStatus = 'draft' | 'published' | 'expired';
-export type RestaurantStatus = 'active' | 'suspended' | 'trial' | 'inactive' | 'pending_payment' | 'pending_approval' | 'draft';
+export type InvitationStatus = 'draft' | 'published' | 'inactive' | 'archived' | 'expired';
+export type RestaurantStatus = 'active' | 'suspended' | 'trial' | 'trial_pending' | 'banned' | 'inactive' | 'pending_payment' | 'pending_approval' | 'draft';
 export type Plan = 'free' | 'pro' | 'enterprise' | 'monthly' | 'yearly';
 
 export type Role = 'owner' | 'super_admin' | 'admin' | 'employee' | 'finance' | 'support' | 'sales' | 'viewer';
@@ -78,6 +78,8 @@ export interface Payment {
   reviewed_by?: string;
   reject_reason?: string;
   plan_name?: string;
+  currency?: string;
+  amount?: number;
 }
 
 export interface Invitation {
@@ -99,8 +101,21 @@ export interface Invitation {
   guest_count: number;
   visits_over_time: { date: string; count: number }[];
   occasion_type?: string;
-  occasion_data?: Record<string, any>;
+  occasion_data?: Record<string, unknown>;
   reminder_days?: number;
+  // C11 fields returned by DawatyBE formatInvitation
+  template_id?: string;
+  wedding_date?: string;
+  time?: string;
+  venue_name?: string;
+  venue_address?: string;
+  invitation_title?: string;
+  is_paid?: boolean;
+  paid_at?: string | null;
+  owner_email?: string;
+  owner_phone?: string;
+  user_email?: string;
+  user_phone?: string;
 }
 
 export interface RestaurantSubscription {
@@ -128,6 +143,9 @@ export interface Restaurant {
   owner_id: string;
   owner_email?: string;
   owner_phone?: string;
+  /** C16: structured owner + how many restaurants that owner account has. */
+  owner_info?: { id: string; name: string; email: string } | null;
+  owner_restaurants_count?: number;
   phone?: string;
   whatsapp_number?: string;
   subscription?: RestaurantSubscription | null;
@@ -137,8 +155,10 @@ export interface Restaurant {
   orders_count: number;
   ai_scans_count: number;
   ai_cost: number;
+  currency?: string;
+  delivery_fee?: number | string | null;
   assigned_admin_id?: string | number | null;
-  assigned_admin?: { id: string | number; name: string; email: string; role?: any } | null;
+  assigned_admin?: { id: string | number; name: string; email: string; role?: Role | string } | null;
 }
 
 export interface Order {
@@ -147,6 +167,7 @@ export interface Order {
   restaurant_name: string;
   customer: string;
   total: number;
+  currency?: string;
   status: 'pending' | 'preparing' | 'ready' | 'completed' | 'cancelled';
   created_at: string;
   items: number;
@@ -264,6 +285,8 @@ export interface UserSearchResult {
   phone?: string;
   status?: 'active' | 'suspended' | 'banned';
   products: Product[];
+  /** C16: number of Digital Menu restaurants owned by this account. */
+  restaurants_count?: number;
   assigned_admin_id?: string | null;
   assigned_admin?: { id: string; name: string; email: string; role?: string } | null;
   payment_count: number;

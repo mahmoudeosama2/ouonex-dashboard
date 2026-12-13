@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { RoleProvider, useRole } from '@/context/RoleContext';
 import { ToastProvider } from '@/context/ToastContext';
-import { LocaleProvider } from '@/context/LocaleContext';
+import { LocaleProvider, useLocale } from '@/context/LocaleContext';
 import { Layout } from '@/components/Layout';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -10,7 +10,6 @@ import { canAccess, type PageKey } from '@/lib/rbac';
 import { api } from '@/lib/api';
 import { Login } from '@/pages/Login';
 import { ShieldAlert, Loader2 } from 'lucide-react';
-import type { Role } from '@/lib/types';
 import { PendingPaymentAlertModal } from '@/components/PendingPaymentAlertModal';
 import { playPendingAlertSound } from '@/lib/audio';
 
@@ -31,13 +30,14 @@ const ServerHealth = lazy(() => import('@/pages/ServerHealth').then(m => ({ defa
 const CrashlyticsErrors = lazy(() => import('@/pages/CrashlyticsErrors').then(m => ({ default: m.CrashlyticsErrors })));
 
 function PageLoadingFallback() {
+  const { t } = useLocale();
   return (
     <div className="w-full min-h-[400px] flex flex-col items-center justify-center py-20 space-y-3 animate-fade-in">
       <div className="relative">
         <div className="w-10 h-10 rounded-full border-2 border-brand-500/20 border-t-brand-500 animate-spin" />
         <Loader2 className="w-5 h-5 text-brand-400 absolute inset-0 m-auto animate-pulse" />
       </div>
-      <span className="text-xs text-ink-400 font-medium tracking-wide">جاري التحميل اللحظي...</span>
+      <span className="text-xs text-ink-400 font-medium tracking-wide">{t('common.page_loading')}</span>
     </div>
   );
 }
@@ -81,6 +81,7 @@ function renderPageComponent(p: PageKey, onNavigate: (p: PageKey) => void) {
 
 function Dashboard() {
   const { role, can } = useRole();
+  const { t } = useLocale();
   const [page, setPage] = useState<PageKey>('overview');
   const [visitedPages, setVisitedPages] = useState<Set<PageKey>>(() => new Set(['overview']));
   const [pendingCount, setPendingCount] = useState(0);
@@ -99,7 +100,7 @@ function Dashboard() {
         api.support.overview(),
       ]);
       if (pending.status === 'fulfilled') {
-        const count = pending.value.length;
+        const count = pending.value.meta.total;
         setPendingCount(count);
         if (count > 0 && !hasAlertedPendingRef.current) {
           hasAlertedPendingRef.current = true;
@@ -109,7 +110,7 @@ function Dashboard() {
       }
       if (ov.status === 'fulfilled') setSupportCount(ov.value.data.unread_badge || 0);
     } catch {
-      // ignore
+      // Promise.allSettled never rejects; counters simply keep their last value.
     }
   }, []);
 
@@ -146,8 +147,8 @@ function Dashboard() {
       {!can(page) ? (
         <EmptyState
           icon={<ShieldAlert className="w-5 h-5" />}
-          title="Access restricted"
-          message={`Your role (${role}) does not have permission to view this page. Switch roles from the top-right menu to explore.`}
+          title={t('common.access_restricted')}
+          message={t('common.access_restricted_msg', { role })}
         />
       ) : (
         Array.from(visitedPages).map(p => {
@@ -190,17 +191,13 @@ function Dashboard() {
 }
 
 function AppInner() {
-  const { isAuthenticated, role, logout } = useAuth();
-  const [authRole, setAuthRole] = useState<Role | null>(null);
-
-  useEffect(() => {
-    if (isAuthenticated && role) setAuthRole(role);
-  }, [isAuthenticated, role]);
+  const { isAuthenticated, role } = useAuth();
 
   if (!isAuthenticated) return <Login />;
 
+  // SEC-09: least privilege when the stored role is missing — never default to owner.
   return (
-    <RoleProvider initialRole={authRole ?? 'owner'}>
+    <RoleProvider initialRole={role ?? 'viewer'}>
       <Dashboard />
     </RoleProvider>
   );

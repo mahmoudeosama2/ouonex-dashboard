@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
-import { UtensilsCrossed, Sparkles, ShoppingBag, AlertCircle, Store, CheckCircle2, ExternalLink, Globe2, Edit3, Save, X, QrCode, Trash2, FileSpreadsheet, LogIn, Copy, Check, Users, Mail, Phone, Zap, Loader2, ShieldCheck, UserCheck, Settings, CalendarClock, MessageCircle } from 'lucide-react';
+import { UtensilsCrossed, Sparkles, ShoppingBag, AlertCircle, Store, CheckCircle2, ExternalLink, Globe2, Edit3, Save, X, Trash2, FileSpreadsheet, LogIn, Copy, Check, Users, Mail, Phone, Zap, Loader2, Settings, CalendarClock, MessageCircle, Eye } from 'lucide-react';
 import { exportToCsv } from '@/lib/exportCsv';
-import { api } from '@/lib/api';
-import type { Restaurant, Order, AIUsageSummary, RestaurantStatus, TeamMember } from '@/lib/types';
+import { api, errorMessage, ApiError } from '@/lib/api';
+import type { Restaurant, RestaurantSubscription, Order, AIUsageSummary, RestaurantStatus, TeamMember } from '@/lib/types';
 import { DataTable, type Column } from '@/components/DataTable';
 import { FilterBar, type FilterItem } from '@/components/FilterBar';
 import { Drawer } from '@/components/Drawer';
@@ -10,20 +10,40 @@ import { StatusBadge, PlanBadge } from '@/components/Badge';
 import { KPICard } from '@/components/KPICard';
 import { LineChart, BarChart, CHART_COLORS } from '@/components/Charts';
 import { CardSkeleton } from '@/components/Skeleton';
-import { ErrorState, EmptyState } from '@/components/EmptyState';
+import { ErrorState } from '@/components/EmptyState';
 import { PageHeader } from '@/components/Layout';
-import { num, egp, compactEGP, date, pct } from '@/lib/format';
+import { num, money, usd, date, localDateISO, addDaysLocalISO } from '@/lib/format';
 import { useLocale } from '@/context/LocaleContext';
 import { useRole } from '@/context/RoleContext';
 import { useToast } from '@/context/ToastContext';
 import { AppUsersManager } from '@/components/AppUsersManager';
 import { AppSettingsManager } from '@/components/AppSettingsManager';
+import { useConfirm } from '@/components/ConfirmActionModal';
+
+const MENU_BASE = 'https://menu.ouonex.com';
+
+/** Normalises a toggle-publish/update response into a partial Restaurant (C11/DASH-03). */
+function publishPatch(d: Record<string, unknown> | undefined | null): Partial<Restaurant> {
+  if (!d || typeof d !== 'object') return {};
+  const patch: Partial<Restaurant> = {};
+  const pub = d.menu_published ?? d.is_menu_published;
+  if (typeof pub === 'boolean') patch.menu_published = pub;
+  else if (pub === 0 || pub === 1) patch.menu_published = pub === 1;
+  if (typeof d.status === 'string') patch.status = d.status as RestaurantStatus;
+  if (d.subscription && typeof d.subscription === 'object') patch.subscription = d.subscription as Restaurant['subscription'];
+  return patch;
+}
+
+/** A menu is publicly reachable only when published AND the restaurant is active (C9). */
+function isPubliclyLive(r: Restaurant): boolean {
+  return !!r.menu_published && r.status === 'active' && r.subscription?.lifecycle_state !== 'expired';
+}
 
 
 type SubTab = 'restaurants' | 'users' | 'ai' | 'orders' | 'settings';
 
 export function DigitalMenu() {
-  const { t, locale } = useLocale();
+  const { t } = useLocale();
   const [tab, setTab] = useState<SubTab>('restaurants');
   return (
     <div>
@@ -32,10 +52,10 @@ export function DigitalMenu() {
       <div className="flex items-center gap-1.5 p-1.5 mb-6 rounded-2xl bg-ink-900/80 border border-ink-800/80 backdrop-blur-md shadow-inner overflow-x-auto scrollbar-none">
         {([
           { key: 'restaurants', label: t('menu.tab_restaurants'), icon: <Store className="w-4 h-4" /> },
-          { key: 'users', label: locale === 'ar' ? 'إدارة المستخدمين' : 'Users Management', icon: <Users className="w-4 h-4" /> },
+          { key: 'users', label: t('menu.tab_users'), icon: <Users className="w-4 h-4" /> },
           { key: 'ai', label: t('menu.tab_ai'), icon: <Sparkles className="w-4 h-4" /> },
           { key: 'orders', label: t('menu.tab_orders'), icon: <ShoppingBag className="w-4 h-4" /> },
-          { key: 'settings', label: locale === 'ar' ? 'إعدادات التطبيق' : 'App Settings', icon: <Settings className="w-4 h-4" /> },
+          { key: 'settings', label: t('menu.tab_settings'), icon: <Settings className="w-4 h-4" /> },
         ] as const).map(tItem => {
           const isActive = tab === tItem.key;
           return (
@@ -74,9 +94,10 @@ export function DigitalMenu() {
 }
 
 function RestaurantsTab() {
-  const { t, locale } = useLocale();
+  const { t } = useLocale();
   const { isOwner } = useRole();
   const toast = useToast();
+  const { confirm, confirmDialog } = useConfirm();
   const [rows, setRows] = useState<Restaurant[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -84,9 +105,11 @@ function RestaurantsTab() {
   const [total, setTotal] = useState(0);
   const [statusFilter, setStatusFilter] = useState('all');
   const [subscriptionFilter, setSubscriptionFilter] = useState('all');
+  // C16: show all restaurants of one owner account.
+  const [ownerFilter, setOwnerFilter] = useState<{ id: string; label: string } | null>(null);
   const [selected, setSelected] = useState<Restaurant | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [kpis, setKpis] = useState({ total: 0, active: 0, aiScans: 0, aiCost: 0 });
+  const [kpis, setKpis] = useState<{ total: number; active: number; aiScans: number; aiCost: number } | null>(null);
   const [usersCount, setUsersCount] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
@@ -95,9 +118,11 @@ function RestaurantsTab() {
 
   useEffect(() => {
     if (isOwner) {
-      api.team.list().then(m => setTeamMembers(m)).catch(() => {});
+      api.team.list()
+        .then(m => setTeamMembers(Array.isArray(m) ? m : []))
+        .catch(err => toast.error(t('menu.team_load_failed'), errorMessage(err, '')));
     }
-  }, [isOwner]);
+  }, [isOwner, toast, t]);
 
   const handleAssignStaff = async (restaurantId: string, adminId: string | null) => {
     setAssigningId(restaurantId);
@@ -126,12 +151,11 @@ function RestaurantsTab() {
           } : null,
         } : null);
       }
-      toast.success(
-        locale === 'ar' ? 'تم تعيين الموظف بنجاح' : 'Staff Assigned',
-        assignedAdmin ? assignedAdmin.name : (locale === 'ar' ? 'تم إلغاء التعيين' : 'Unassigned')
+      toast.success(t('menu.x_staff_assigned'),
+        assignedAdmin ? assignedAdmin.name : t('menu.x_unassigned')
       );
-    } catch (err: any) {
-      toast.error('Error', err?.message || (locale === 'ar' ? 'فشل تعيين الموظف.' : 'Failed to assign staff.'));
+    } catch (err) {
+      toast.error(t('common.error'), errorMessage(err, t('menu.assign_failed')));
     } finally {
       setAssigningId(null);
     }
@@ -144,28 +168,41 @@ function RestaurantsTab() {
       const res = await api.digitalMenu.restaurants({
         status: statusFilter === 'all' ? undefined : statusFilter,
         subscription_filter: subscriptionFilter === 'all' ? undefined : subscriptionFilter,
+        owner_id: ownerFilter?.id,
         page,
         per_page: 10,
       });
 
       setRows(res.data);
       setTotal(res.meta.total);
-      api.users.search('', 1, 'digital_menu').then(r => setUsersCount(r.meta.total)).catch(() => {});
-      const all = await api.digitalMenu.restaurants({ per_page: 200 });
-      setKpis({
-        total: all.data.length,
-        active: all.data.filter(r => r.status === 'active').length,
-        aiScans: all.data.reduce((s, r) => s + r.ai_scans_count, 0),
-        aiCost: all.data.reduce((s, r) => s + r.ai_cost, 0),
-      });
     } catch {
       setError(true);
     } finally {
       setLoading(false);
     }
-  }, [page, statusFilter, subscriptionFilter]);
+  }, [page, statusFilter, subscriptionFilter, ownerFilter]);
+
+  // DASH-04: KPIs come from server totals (meta.total / AI summary), never from a capped page.
+  const loadKpis = useCallback(async () => {
+    const [allRes, activeRes, aiRes, usersRes] = await Promise.allSettled([
+      api.digitalMenu.restaurants({ page: 1, per_page: 1 }),
+      api.digitalMenu.restaurants({ status: 'active', page: 1, per_page: 1 }),
+      api.ai.summary(),
+      api.users.search('', 1, 'digital_menu', undefined, 1),
+    ]);
+    setKpis({
+      total: allRes.status === 'fulfilled' ? allRes.value.meta.total : 0,
+      active: activeRes.status === 'fulfilled' ? activeRes.value.meta.total : 0,
+      aiScans: aiRes.status === 'fulfilled' ? Number(aiRes.value?.totalScans ?? 0) : 0,
+      aiCost: aiRes.status === 'fulfilled' ? Number(aiRes.value?.totalCost ?? 0) : 0,
+    });
+    if (usersRes.status === 'fulfilled') setUsersCount(usersRes.value.meta.total);
+    const failed = [allRes, activeRes, aiRes, usersRes].find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+    if (failed) toast.error(t('menu.kpi_load_failed'), errorMessage(failed.reason, ''));
+  }, [toast, t]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadKpis(); }, [loadKpis]);
 
   const handleSelectRow = (id: string) => {
     setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
@@ -180,9 +217,12 @@ function RestaurantsTab() {
   };
 
   const handleBulkDelete = async () => {
-    if (!window.confirm(locale === 'ar' ? `هل أنت متأكد من رغبتك في حذف ${selectedIds.length} مطعم؟ لا يمكن التراجع.` : `Are you sure you want to permanently delete ${selectedIds.length} restaurants and their menus? This cannot be undone.`)) {
-      return;
-    }
+    const ok = await confirm({
+      title: t('menu.bulk_delete_title'),
+      message: t('menu.bulk_delete_confirm', { count: selectedIds.length }),
+      confirmLabel: t('common.delete'),
+    });
+    if (!ok) return;
     setDeleting(true);
     try {
       await api.digitalMenu.bulkDelete(selectedIds);
@@ -190,18 +230,21 @@ function RestaurantsTab() {
       setRows(prev => prev.filter(r => !selectedIds.includes(r.id)));
       setSelectedIds([]);
       setTotal(prev => Math.max(0, prev - count));
-      toast.success(locale === 'ar' ? `تم حذف ${count} مطعم بنجاح` : `Successfully deleted ${count} restaurants`);
+      toast.success(t('menu.x_successfully_deleted_restaurants', { p0: count }));
     } catch (err) {
-      toast.error(locale === 'ar' ? 'فشل حذف المطاعم المحددة.' : 'Failed to delete selected restaurants.');
+      toast.error(t('menu.bulk_delete_failed'), errorMessage(err, ''));
     } finally {
       setDeleting(false);
     }
   };
 
   const handleDeleteSingle = async (r: Restaurant) => {
-    if (!window.confirm(locale === 'ar' ? `هل أنت متأكد من حذف المطعم "${r.store_name}" وقائمته بالكامل؟` : `Are you sure you want to permanently delete restaurant "${r.store_name}" and its entire menu? This cannot be undone.`)) {
-      return;
-    }
+    const ok = await confirm({
+      title: t('menu.delete_title'),
+      message: t('menu.delete_confirm', { name: r.store_name }),
+      confirmLabel: t('common.delete'),
+    });
+    if (!ok) return;
     setDeleting(true);
     try {
       await api.digitalMenu.delete(r.id);
@@ -209,16 +252,16 @@ function RestaurantsTab() {
       setDrawerOpen(false);
       setSelected(null);
       setTotal(prev => Math.max(0, prev - 1));
-      toast.success(locale === 'ar' ? 'تم حذف المطعم بنجاح' : 'Restaurant deleted successfully');
+      toast.success(t('menu.x_restaurant_deleted_successfully'));
     } catch (err) {
-      toast.error(locale === 'ar' ? 'فشل حذف المطعم.' : 'Failed to delete restaurant.');
+      toast.error(t('menu.delete_failed'), errorMessage(err, ''));
     } finally {
       setDeleting(false);
     }
   };
 
   const handleExportRestaurants = () => {
-    const headers = ['ID', 'Store Name', 'Owner', 'Slug', 'Status', 'Plan', 'Categories', 'Products', 'Orders', 'AI Scans', 'AI Cost', 'Created Date', 'Live Menu URL'];
+    const headers = ['ID', 'Store Name', 'Owner', 'Slug', 'Status', 'Plan', 'Categories', 'Products', 'Orders', 'AI Scans', 'AI Cost (USD)', 'Currency', 'Created Date', 'Live Menu URL'];
     const data = rows.map(r => [
       r.id,
       r.store_name,
@@ -231,8 +274,9 @@ function RestaurantsTab() {
       r.orders_count,
       r.ai_scans_count,
       r.ai_cost,
+      r.currency ?? '',
       date(r.created_at),
-      `https://menu.ouonex.com/${r.slug}`,
+      `${MENU_BASE}/${r.slug}`,
     ]);
     exportToCsv('ouonex_restaurants_database', headers, data);
   };
@@ -243,50 +287,62 @@ function RestaurantsTab() {
     try {
       const detail = await api.digitalMenu.restaurant(r.id);
       if (detail && typeof detail === 'object') {
-        const actual = 'data' in detail && (detail as any).data ? (detail as any).data : detail;
-        setSelected(prev => (prev ? { ...prev, ...actual } : actual));
+        setSelected(prev => (prev ? { ...prev, ...detail } : detail));
       }
     } catch (err) {
-      console.error('Failed to load restaurant details:', err);
+      toast.error(t('menu.detail_load_failed'), errorMessage(err, ''));
     }
   };
 
+  // C11/DASH-03: toggle-publish only flips is_menu_published (never status). The row is
+  // updated from the server response; 422 ACCESS_EXPIRED / TRIAL_PENDING are shown as-is.
+  const [publishingId, setPublishingId] = useState<string | null>(null);
   const handleTogglePublish = async (r: Restaurant) => {
+    setPublishingId(r.id);
     try {
       const res = await api.digitalMenu.togglePublish(r.id);
-      const newVal = res.data.menu_published;
-      setRows(prev => prev.map(row => row.id === r.id ? { ...row, menu_published: newVal } : row));
+      const patch = publishPatch(res?.data as Record<string, unknown>);
+      if (patch.menu_published === undefined) patch.menu_published = !r.menu_published;
+      setRows(prev => prev.map(row => row.id === r.id ? { ...row, ...patch } : row));
       if (selected?.id === r.id) {
-        setSelected(prev => (prev ? { ...prev, menu_published: newVal } : prev));
+        setSelected(prev => (prev ? { ...prev, ...patch } : prev));
       }
-      toast.success(newVal ? (locale === 'ar' ? 'تم نشر المنيو للجمهور' : 'Menu published') : (locale === 'ar' ? 'تم إيقاف نشر المنيو مؤقتاً' : 'Menu unpublished'));
-    } catch {
-      toast.error(locale === 'ar' ? 'فشل تغيير حالة نشر المنيو.' : 'Failed to toggle menu publication.');
+      toast.success(patch.menu_published ? t('menu.published_ok') : t('menu.unpublished_ok'));
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : undefined;
+      const msg = code === 'ACCESS_EXPIRED'
+        ? t('menu.publish_access_expired')
+        : code === 'TRIAL_PENDING'
+          ? t('menu.publish_trial_pending')
+          : errorMessage(err, t('menu.publish_failed'));
+      toast.error(t('menu.publish_failed'), msg);
+    } finally {
+      setPublishingId(null);
     }
   };
 
-  if (error) return <ErrorState message={locale === 'ar' ? 'فشل تحميل بيانات المطاعم.' : 'Failed to load restaurants.'} onRetry={load} />;
+  if (error) return <ErrorState message={t('menu.x_failed_to_load_restaurants')} onRetry={load} />;
 
   const filters: FilterItem[] = [
     {
       type: 'select', label: t('menu.th_status'), value: statusFilter,
       options: [
         { label: t('common.all'), value: 'all' },
-        { label: locale === 'ar' ? 'نشط' : 'Active', value: 'active' },
-        { label: locale === 'ar' ? 'تجريبي' : 'Trial', value: 'trial' },
-        { label: locale === 'ar' ? 'بانتظار الدفع' : 'Pending Payment', value: 'pending_payment' },
-        { label: locale === 'ar' ? 'موقوف' : 'Suspended', value: 'suspended' },
+        { label:t('menu.x_active'), value: 'active' },
+        { label:t('menu.x_trial'), value: 'trial' },
+        { label:t('menu.x_pending_payment'), value: 'pending_payment' },
+        { label:t('menu.x_suspended'), value: 'suspended' },
       ],
       onChange: v => { setStatusFilter(v); setPage(1); },
     },
     {
-      type: 'select', label: locale === 'ar' ? 'حالة الاشتراك' : 'Subscription', value: subscriptionFilter,
+      type: 'select', label:t('menu.x_subscription'), value: subscriptionFilter,
       options: [
-        { label: locale === 'ar' ? 'كل الاشتراكات' : 'All Subscriptions', value: 'all' },
-        { label: locale === 'ar' ? '⏳ قارب على الانتهاء (<=3 أيام)' : 'Expiring Soon (<=3d)', value: 'expiring_soon' },
-        { label: locale === 'ar' ? '🛡️ في مهلة الأسبوع (7 أيام)' : 'In Grace Period (7d)', value: 'grace_period' },
-        { label: locale === 'ar' ? '🔒 منتهي' : 'Expired', value: 'expired' },
-        { label: locale === 'ar' ? '✅ ساري' : 'Active Sub', value: 'active' },
+        { label:t('menu.x_all_subscriptions'), value: 'all' },
+        { label:t('menu.x_expiring_soon_3d'), value: 'expiring_soon' },
+        { label:t('menu.x_in_grace_period_7d'), value: 'grace_period' },
+        { label:t('menu.x_expired'), value: 'expired' },
+        { label:t('menu.x_active_sub'), value: 'active' },
       ],
       onChange: v => { setSubscriptionFilter(v); setPage(1); },
     },
@@ -295,9 +351,10 @@ function RestaurantsTab() {
   const columns: Column<Restaurant>[] = [
     { key: 'name', header: t('menu.th_restaurant'), sortValue: r => r.store_name, render: r => <span className="font-medium text-ink-100">{r.store_name}</span> },
     { key: 'slug', header: t('menu.th_slug'), render: r => (
-      r.menu_published ? (
+      isPubliclyLive(r) ? (
         <a
-          href={`https://menu.ouonex.com/${r.slug}`}
+          dir="ltr"
+          href={`${MENU_BASE}/${r.slug}`}
           target="_blank"
           rel="noopener noreferrer"
           className="font-mono text-xs text-brand-400 hover:text-brand-300 hover:underline flex items-center gap-1 transition-colors"
@@ -306,14 +363,14 @@ function RestaurantsTab() {
           menu.ouonex.com/{r.slug} <ExternalLink className="w-3 h-3" />
         </a>
       ) : (
-        <span className="font-mono text-xs text-ink-600">menu.ouonex.com/{r.slug}</span>
+        <span dir="ltr" className="font-mono text-xs text-ink-600" title={t('menu.not_public_hint')}>menu.ouonex.com/{r.slug}</span>
       )
     ) },
     { key: 'status', header: t('menu.th_status'), sortValue: r => r.status, align: 'center', render: r => <StatusBadge status={r.status} /> },
     { key: 'plan', header: t('menu.th_plan'), sortValue: r => r.plan, align: 'center', render: r => <PlanBadge plan={r.plan} /> },
     {
       key: 'subscription_lifecycle',
-      header: locale === 'ar' ? 'الاشتراك / المهلة' : 'Subscription Window',
+      header:t('menu.x_subscription_window'),
       sortValue: r => r.subscription?.expires_at || '',
       align: 'center',
       render: r => {
@@ -332,14 +389,14 @@ function RestaurantsTab() {
                 : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
         const label =
           st === 'grace_period'
-            ? (locale === 'ar' ? `مهلة ${sub.grace_days_remaining ?? 0} ي` : `Grace ${sub.grace_days_remaining ?? 0}d`)
+            ? (t('menu.x_grace_d', { p0: sub.grace_days_remaining ?? 0 }))
             : st === 'expiring_soon'
-              ? (locale === 'ar' ? `باقي ${sub.days_remaining ?? 0} ي` : `${sub.days_remaining ?? 0}d left`)
+              ? (t('menu.x_d_left', { p0: sub.days_remaining ?? 0 }))
               : st === 'expired'
-                ? (locale === 'ar' ? 'منتهي' : 'Expired')
+                ? t('menu.x_expired_2')
                 : (sub.days_remaining && sub.days_remaining > 0
-                    ? (locale === 'ar' ? `ساري (${sub.days_remaining} ي)` : `Active (${sub.days_remaining}d)`)
-                    : (locale === 'ar' ? 'ساري' : 'Active'));
+                    ? (t('menu.x_active_d', { p0: sub.days_remaining }))
+                    : t('menu.x_active_2'));
         const shortDate = (st === 'grace_period' ? sub.grace_ends_at : sub.expires_at)?.slice(0, 10);
         return (
           <div className="flex flex-col items-center gap-0.5">
@@ -351,24 +408,50 @@ function RestaurantsTab() {
         );
       },
     },
-    { key: 'menu', header: locale === 'ar' ? 'نشر المنيو' : 'Menu Published', align: 'center', render: r => (
+    { key: 'menu', header:t('menu.x_menu_published'), align: 'center', render: r => (
       <button
         type="button"
+        disabled={publishingId === r.id}
         onClick={e => { e.stopPropagation(); handleTogglePublish(r); }}
-        title={locale === 'ar' ? (r.menu_published ? 'انقر لإلغاء النشر' : 'انقر لنشر المنيو') : (r.menu_published ? 'Click to unpublish' : 'Click to publish')}
-        className="px-2 py-1 rounded hover:bg-ink-800 transition-colors mx-auto flex items-center justify-center gap-1 group"
+        title={r.menu_published ? t('menu.click_unpublish') : t('menu.click_publish')}
+        aria-label={r.menu_published ? t('menu.click_unpublish') : t('menu.click_publish')}
+        aria-pressed={!!r.menu_published}
+        className="px-2 py-1 rounded hover:bg-ink-800 transition-colors mx-auto flex items-center justify-center gap-1 group disabled:opacity-50"
       >
-        {r.menu_published ? (
+        {publishingId === r.id ? (
+          <Loader2 className="w-4 h-4 animate-spin text-brand-400" />
+        ) : r.menu_published ? (
           <CheckCircle2 className="w-4 h-4 text-success-400 group-hover:text-amber-400" />
         ) : (
-          <span className="text-2xs text-ink-500 group-hover:text-brand-400 font-medium">{locale === 'ar' ? 'غير منشور' : 'Unpublished'}</span>
+          <span className="text-2xs text-ink-500 group-hover:text-brand-400 font-medium">{t('menu.x_unpublished')}</span>
         )}
       </button>
     ) },
-    { key: 'owner', header: locale === 'ar' ? 'المالك' : 'Owner', sortValue: r => r.owner, render: r => <span className="text-xs text-ink-300">{r.owner}</span> },
+    { key: 'owner', header:t('menu.x_owner'), sortValue: r => r.owner_info?.name ?? r.owner, render: r => {
+      const ownerName = r.owner_info?.name || r.owner;
+      const ownerEmail = r.owner_info?.email || r.owner_email || '';
+      const count = Number(r.owner_restaurants_count ?? 0);
+      const ownerId = r.owner_info?.id ?? r.owner_id;
+      return (
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <span className="text-xs text-ink-200 truncate">{ownerName}</span>
+          {ownerEmail && <span className="text-3xs text-ink-500 truncate" dir="ltr">{ownerEmail}</span>}
+          {count > 1 && ownerId && (
+            <button
+              type="button"
+              onClick={e => { e.stopPropagation(); setOwnerFilter({ id: String(ownerId), label: ownerEmail || ownerName }); setPage(1); }}
+              title={t('menu.owner_filter_hint')}
+              className="self-start mt-0.5 px-1.5 py-0.5 rounded-md text-3xs font-bold bg-brand-500/15 text-brand-300 border border-brand-500/30 hover:bg-brand-500/25 transition-colors"
+            >
+              {t('menu.owner_restaurants_badge', { count })}
+            </button>
+          )}
+        </div>
+      );
+    } },
     ...(isOwner ? [{
       key: 'assigned_admin',
-      header: locale === 'ar' ? 'المسؤول المعين' : 'Assigned Staff',
+      header:t('menu.x_assigned_staff'),
       render: (r: Restaurant) => (
         <div onClick={e => e.stopPropagation()} className="flex items-center gap-1.5">
           {assigningId === r.id ? (
@@ -377,9 +460,10 @@ function RestaurantsTab() {
             <select
               value={r.assigned_admin_id ? String(r.assigned_admin_id) : ''}
               onChange={e => handleAssignStaff(r.id, e.target.value || null)}
+              aria-label={t('menu.assigned_staff')}
               className="bg-ink-850 border border-ink-700 hover:border-ink-600 rounded px-2 py-1 text-2xs text-ink-200 focus:outline-none focus:border-brand-500"
             >
-              <option value="">{locale === 'ar' ? '— غير محدد —' : '— Unassigned —'}</option>
+              <option value="">{t('menu.x_unassigned_2')}</option>
               {teamMembers.map(m => (
                 <option key={m.id} value={String(m.id)}>
                   {m.name} ({m.role})
@@ -398,13 +482,13 @@ function RestaurantsTab() {
   return (
     <>
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
-        {loading && !kpis.total ? Array.from({ length: 5 }).map((_, i) => <CardSkeleton key={i} />) : (
+        {!kpis ? Array.from({ length: 5 }).map((_, i) => <CardSkeleton key={i} />) : (
           <>
-            <KPICard label={locale === 'ar' ? 'عدد المستخدمين' : 'Total Users'} value={usersCount} format="num" icon={<Users className="w-4 h-4" />} />
+            <KPICard label={t('menu.x_total_users')} value={usersCount} format="num" icon={<Users className="w-4 h-4" />} />
             <KPICard label={t('menu.kpi_total_restaurants')} value={kpis.total} format="num" icon={<Store className="w-4 h-4" />} />
             <KPICard label={t('menu.kpi_active_menus')} value={kpis.active} format="num" icon={<UtensilsCrossed className="w-4 h-4" />} accent="success" />
             <KPICard label={t('menu.kpi_ai_scans')} value={kpis.aiScans} format="compactNum" icon={<Sparkles className="w-4 h-4" />} />
-            <KPICard label={t('menu.kpi_ai_cost')} value={kpis.aiCost} format="egp" icon={<AlertCircle className="w-4 h-4" />} accent="warning" />
+            <KPICard label={`${t('menu.kpi_ai_cost')} (USD)`} value={kpis.aiCost} display={usd(kpis.aiCost)} icon={<AlertCircle className="w-4 h-4" />} accent="warning" />
           </>
         )}
       </div>
@@ -417,7 +501,7 @@ function RestaurantsTab() {
           className="flex items-center justify-center gap-2 px-4 min-h-[44px] rounded-xl text-xs font-bold bg-ink-900/90 hover:bg-ink-850 text-emerald-400 border border-emerald-500/30 hover:border-emerald-500/50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all duration-200 ease-out active:scale-[0.97] self-end sm:self-auto cursor-pointer"
         >
           <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-          <span>{locale === 'ar' ? 'تصدير إلى Excel (CSV)' : 'Export to Excel (CSV)'}</span>
+          <span>{t('menu.x_export_to_excel_csv')}</span>
         </button>
       </div>
 
@@ -427,7 +511,7 @@ function RestaurantsTab() {
           <div className="flex items-center gap-3">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-radar-ping" />
             <span className="text-xs sm:text-sm font-semibold text-ink-100">
-              {locale === 'ar' ? `تم تحديد ${selectedIds.length} مطعم` : `${selectedIds.length} ${selectedIds.length === 1 ? 'restaurant' : 'restaurants'} selected`}
+              {t('menu.x_selected', { p0: selectedIds.length, p1: selectedIds.length === 1 ? 'restaurant' : 'restaurants' })}
             </span>
           </div>
 
@@ -444,9 +528,25 @@ function RestaurantsTab() {
               className="flex items-center gap-2 px-4 min-h-[40px] rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white transition-all duration-200 shadow-md active:scale-95 disabled:opacity-50 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              {deleting ? (locale === 'ar' ? 'جاري الحذف...' : 'Deleting...') : (locale === 'ar' ? `حذف المحدد (${selectedIds.length})` : `Delete Selected (${selectedIds.length})`)}
+              {deleting ? t('menu.x_deleting') : (t('menu.x_delete_selected', { p0: selectedIds.length }))}
             </button>
           </div>
+        </div>
+      )}
+
+      {ownerFilter && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 mb-4 rounded-xl bg-brand-500/10 border border-brand-500/30">
+          <span className="text-xs text-ink-200">
+            {t('menu.owner_filter_active', { owner: ownerFilter.label })}
+          </span>
+          <button
+            type="button"
+            onClick={() => { setOwnerFilter(null); setPage(1); }}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-2xs font-semibold text-ink-300 hover:text-white hover:bg-ink-800/60 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+            {t('menu.owner_filter_clear')}
+          </button>
         </div>
       )}
 
@@ -465,10 +565,10 @@ function RestaurantsTab() {
         emptyTitle={t('menu.empty_title')}
       />
 
-      <Drawer 
-        open={drawerOpen} 
-        onClose={() => setDrawerOpen(false)} 
-        title={selected?.store_name ?? 'Restaurant'} 
+      <Drawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title={selected?.store_name ?? 'Restaurant'}
         subtitle={selected?.slug ? `menu.ouonex.com/${selected.slug}` : ''}
       >
         {selected && (
@@ -485,44 +585,67 @@ function RestaurantsTab() {
               setSelected({ ...selected, ...updated });
               setRows(prev => prev.map(item => item.id === selected.id ? { ...item, ...updated } : item));
             }}
+            onTogglePublish={() => handleTogglePublish(selected)}
+            publishing={publishingId === selected.id}
           />
         )}
       </Drawer>
+      {confirmDialog}
     </>
   );
 }
 
-function RestaurantDetail({ 
-  r, 
+type ImpersonationSession = {
+  impersonation_token?: string;
+  owner?: { name?: string; email?: string };
+  restaurant?: { store_name?: string };
+};
+
+type EditForm = { store_name: string; slug: string; status: RestaurantStatus; currency: string; delivery_fee: string };
+
+/** DASH-02: the edit form is seeded from the restaurant's real values (never hardcoded defaults). */
+function initialEditForm(r: Restaurant): EditForm {
+  return {
+    store_name: r.store_name ?? '',
+    slug: r.slug ?? '',
+    status: (r.status ?? 'active') as RestaurantStatus,
+    currency: r.currency ? String(r.currency).toUpperCase() : '',
+    delivery_fee: r.delivery_fee === null || r.delivery_fee === undefined || r.delivery_fee === '' ? '' : String(r.delivery_fee),
+  };
+}
+
+const CURRENCIES = ['EGP', 'SAR', 'AED', 'USD', 'KWD', 'QAR', 'BHD', 'OMR', 'JOD', 'EUR'];
+
+function RestaurantDetail({
+  r,
   onUpdated,
   onDelete,
   onOwnerDeleted,
-}: { 
-  r: Restaurant; 
+  onTogglePublish,
+  publishing,
+}: {
+  r: Restaurant;
   onUpdated: (updated: Partial<Restaurant>) => void;
   onDelete: () => void;
   onOwnerDeleted: () => void;
+  onTogglePublish: () => void;
+  publishing: boolean;
 }) {
-  const { locale, t } = useLocale();
+  const { t } = useLocale();
   const toast = useToast();
+  const { confirm, confirmDialog } = useConfirm();
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [isEditingOwner, setIsEditingOwner] = useState(false);
   const [savingOwner, setSavingOwner] = useState(false);
   const [deletingOwner, setDeletingOwner] = useState(false);
   const [impersonating, setImpersonating] = useState(false);
-  const [impersonationModal, setImpersonationModal] = useState<any>(null);
+  const [impersonationModal, setImpersonationModal] = useState<ImpersonationSession | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
 
-  const [formData, setFormData] = useState({
-    store_name: r.store_name ?? '',
-    slug: r.slug ?? '',
-    status: r.status ?? 'active',
-    menu_published: r.menu_published ?? true,
-    currency: 'EGP',
-    delivery_fee: 15,
-  });
+  const [formData, setFormData] = useState<EditForm>(() => initialEditForm(r));
+  const [saveError, setSaveError] = useState('');
 
   const [ownerFormData, setOwnerFormData] = useState({
     name: r.owner ?? '',
@@ -532,14 +655,8 @@ function RestaurantDetail({
   });
 
   useEffect(() => {
-    setFormData({
-      store_name: r.store_name ?? '',
-      slug: r.slug ?? '',
-      status: r.status ?? 'active',
-      menu_published: r.menu_published ?? true,
-      currency: 'EGP',
-      delivery_fee: 15,
-    });
+    setFormData(initialEditForm(r));
+    setSaveError('');
     setOwnerFormData({
       name: r.owner ?? '',
       email: r.owner_email ?? '',
@@ -552,33 +669,50 @@ function RestaurantDetail({
     setImpersonationModal(null);
   }, [r]);
 
+  // DASH-02: send ONLY the fields the admin actually changed.
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!r.id) return;
+    const initial = initialEditForm(r);
+    const payload: Record<string, unknown> = {};
+    if (formData.store_name.trim() !== initial.store_name) payload.store_name = formData.store_name.trim();
+    if (formData.slug.trim() !== initial.slug) payload.slug = formData.slug.trim();
+    if (formData.status !== initial.status) payload.status = formData.status;
+    if (formData.currency && formData.currency !== initial.currency) payload.currency = formData.currency;
+    if (formData.delivery_fee !== initial.delivery_fee && formData.delivery_fee.trim() !== '') {
+      const fee = Number(formData.delivery_fee);
+      if (!Number.isFinite(fee) || fee < 0) {
+        setSaveError(t('menu.delivery_fee_invalid'));
+        return;
+      }
+      payload.delivery_fee = fee;
+    }
+    if (Object.keys(payload).length === 0) {
+      setIsEditing(false);
+      toast.info(t('menu.nothing_changed'));
+      return;
+    }
     setSaving(true);
     setSuccessMsg('');
+    setSaveError('');
     try {
-      await api.digitalMenu.update(r.id, {
-        store_name: formData.store_name,
-        name: formData.store_name,
-        slug: formData.slug,
-        status: formData.status,
-        menu_published: formData.menu_published,
-        currency: formData.currency,
-        delivery_fee: formData.delivery_fee,
-      });
-
+      const res = await api.digitalMenu.update(r.id, payload);
+      const server = (res?.data ?? {}) as unknown as Record<string, unknown>;
       onUpdated({
-        store_name: formData.store_name,
-        slug: formData.slug,
-        status: formData.status as any,
-        menu_published: formData.menu_published,
+        ...(payload.store_name !== undefined ? { store_name: String(payload.store_name) } : {}),
+        ...(payload.slug !== undefined ? { slug: String(payload.slug) } : {}),
+        ...(payload.status !== undefined ? { status: payload.status as RestaurantStatus } : {}),
+        ...(payload.currency !== undefined ? { currency: String(payload.currency) } : {}),
+        ...(payload.delivery_fee !== undefined ? { delivery_fee: Number(payload.delivery_fee) } : {}),
+        ...publishPatch(server),
       });
-      setSuccessMsg(locale === 'ar' ? 'تم تحديث بيانات المطعم بنجاح!' : 'Restaurant updated successfully!');
-      toast.success(locale === 'ar' ? 'تم تحديث بيانات المطعم بنجاح' : 'Restaurant updated successfully');
+      setSuccessMsg(t('menu.updated_ok'));
+      toast.success(t('menu.updated_ok'));
       setIsEditing(false);
     } catch (err) {
-      toast.error(locale === 'ar' ? 'فشل تحديث بيانات المطعم.' : 'Failed to update restaurant.');
+      const msg = errorMessage(err, t('menu.update_failed'));
+      setSaveError(msg);
+      toast.error(t('menu.update_failed'), msg);
     } finally {
       setSaving(false);
     }
@@ -597,17 +731,17 @@ function RestaurantDetail({
       if (ownerFormData.password.trim()) {
         payload.password = ownerFormData.password.trim();
       }
-      await api.users.update(r.owner_id, payload);
+      await api.users.update(r.owner_id, payload, 'digital_menu');
       onUpdated({
         owner: ownerFormData.name,
         owner_email: ownerFormData.email,
         owner_phone: ownerFormData.phone,
       });
       setIsEditingOwner(false);
-      setSuccessMsg(locale === 'ar' ? 'تم تحديث بيانات حساب المالك بنجاح!' : 'Owner details updated successfully!');
-      toast.success(locale === 'ar' ? 'تم تحديث بيانات حساب المالك بنجاح' : 'Owner details updated successfully');
+      setSuccessMsg(t('menu.x_owner_details_updated_successfully'));
+      toast.success(t('menu.x_owner_details_updated_successfully_2'));
     } catch (err) {
-      toast.error(locale === 'ar' ? 'فشل تحديث بيانات المالك.' : 'Failed to update owner profile.');
+      toast.error(t('menu.owner_update_failed'), errorMessage(err, ''));
     } finally {
       setSavingOwner(false);
     }
@@ -615,18 +749,20 @@ function RestaurantDetail({
 
   const handleDeleteOwner = async () => {
     if (!r.owner_id) return;
-    const confirmMsg = locale === 'ar'
-      ? `هل أنت متأكد من رغبتك في حذف حساب المالك "${r.owner}" ومطعمه بالكامل نهائياً؟ هذا الإجراء لا يمكن التراجع عنه.`
-      : `Are you sure you want to permanently delete owner "${r.owner}" and their restaurant? This cannot be undone.`;
-    if (!window.confirm(confirmMsg)) return;
+    const ok = await confirm({
+      title: t('menu.owner_delete_title'),
+      message: t('menu.owner_delete_confirm', { name: r.owner }),
+      confirmLabel: t('common.delete'),
+    });
+    if (!ok) return;
 
     setDeletingOwner(true);
     try {
-      await api.users.delete(r.owner_id);
-      toast.success(locale === 'ar' ? 'تم حذف حساب المالك بنجاح' : 'Owner account deleted successfully');
+      await api.users.delete(r.owner_id, 'digital_menu');
+      toast.success(t('menu.x_owner_account_deleted_successfully'));
       onOwnerDeleted();
     } catch (err) {
-      toast.error(locale === 'ar' ? 'فشل حذف حساب المالك.' : 'Failed to delete owner account.');
+      toast.error(t('menu.owner_delete_failed'), errorMessage(err, ''));
       setDeletingOwner(false);
     }
   };
@@ -638,7 +774,7 @@ function RestaurantDetail({
       const res = await api.digitalMenu.impersonate(r.id);
       setImpersonationModal(res.data);
     } catch (err) {
-      toast.error(locale === 'ar' ? 'فشل إنشاء جلسة تسجيل الدخول للمطعم.' : 'Failed to generate restaurant impersonation token.');
+      toast.error(t('menu.impersonate_failed'), errorMessage(err, ''));
     } finally {
       setImpersonating(false);
     }
@@ -648,11 +784,9 @@ function RestaurantDetail({
   const [renewOpen, setRenewOpen] = useState(false);
   const [renewPlan, setRenewPlan] = useState<'monthly' | 'yearly' | 'grace' | 'custom' | 'until_date'>('monthly');
   const [customDays, setCustomDays] = useState<number>(30);
-  const [untilDate, setUntilDate] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 30);
-    return d.toISOString().slice(0, 10);
-  });
+  // DASH-05: local calendar date (toISOString() is UTC and can yield "yesterday" after midnight).
+  const [untilDate, setUntilDate] = useState<string>(() => addDaysLocalISO(30));
+  const [renewError, setRenewError] = useState('');
   const [renewMode, setRenewMode] = useState<'extend' | 'reset'>('extend');
   const [recordPayment, setRecordPayment] = useState<boolean>(true);
   const [renewAmount, setRenewAmount] = useState<string>('');
@@ -662,9 +796,25 @@ function RestaurantDetail({
     if (e) e.preventDefault();
     if (!r.id) return;
 
+    // C11: custom plans (custom days / until date) are recorded with plan=custom and REQUIRE an amount.
+    const isCustom = renewPlan === 'custom' || renewPlan === 'until_date';
+    const parsedAmount = renewAmount.trim() !== '' ? Number(renewAmount) : undefined;
+    if (isCustom && (parsedAmount === undefined || Number.isNaN(parsedAmount) || parsedAmount < 0)) {
+      setRenewError(t('menu.renew_amount_required'));
+      return;
+    }
+    if (parsedAmount !== undefined && (Number.isNaN(parsedAmount) || parsedAmount < 0)) {
+      setRenewError(t('menu.renew_amount_invalid'));
+      return;
+    }
+    if (renewPlan === 'until_date' && (!untilDate || untilDate < localDateISO())) {
+      setRenewError(t('menu.renew_date_invalid'));
+      return;
+    }
+    setRenewError('');
     setActivatingSub(true);
     try {
-      let resp: any;
+      let resp: { data?: { subscription?: RestaurantSubscription; restaurant?: Restaurant } } | undefined;
       if (renewPlan === 'grace') {
         const graceDays = Math.max(1, Number(customDays) || 7);
         resp = await api.digitalMenu.extendGrace(r.id, {
@@ -678,20 +828,20 @@ function RestaurantDetail({
             : renewPlan === 'yearly'
               ? 365
               : Math.max(1, Number(customDays) || 30);
-        const parsedAmount = renewAmount.trim() !== '' ? Number(renewAmount) : undefined;
         resp = await api.digitalMenu.activateSubscription(r.id, {
-          plan: renewPlan === 'until_date' ? 'custom' : renewPlan,
+          plan: isCustom ? 'custom' : renewPlan,
           duration_days: renewPlan === 'until_date' ? undefined : days,
           expires_at: renewPlan === 'until_date' ? untilDate : undefined,
           mode: renewMode,
-          record_payment: recordPayment,
-          amount: parsedAmount !== undefined && !Number.isNaN(parsedAmount) ? parsedAmount : undefined,
+          record_payment: isCustom ? true : recordPayment,
+          amount: parsedAmount,
           note: renewNote.trim() || undefined,
         });
       }
 
       const updatedSub = resp?.data?.subscription;
       const updatedRest = resp?.data?.restaurant;
+      // Only reflect what the server returned; never assume active/published locally.
       onUpdated(
         updatedRest
           ? {
@@ -699,8 +849,6 @@ function RestaurantDetail({
               subscription: updatedSub ?? updatedRest.subscription,
             }
           : {
-              status: 'active',
-              menu_published: true,
               subscription: updatedSub ?? r.subscription,
             }
       );
@@ -709,12 +857,14 @@ function RestaurantDetail({
       setRenewAmount('');
       const okMsg =
         renewPlan === 'grace'
-          ? (locale === 'ar' ? 'تم منح/تمديد فترة السماح بنجاح وإبقاء المنيو متاحاً!' : 'Grace period extended successfully!')
-          : (locale === 'ar' ? 'تم تفعيل/تجديد الاشتراك بنجاح!' : 'Subscription renewed successfully!');
+          ? t('menu.x_grace_period_extended_successfully')
+          : t('menu.x_subscription_renewed_successfully');
       setSuccessMsg(okMsg);
       toast.success(okMsg);
-    } catch {
-      toast.error(locale === 'ar' ? 'فشل تحديث الاشتراك.' : 'Failed to update subscription.');
+    } catch (err) {
+      const msg = errorMessage(err, t('menu.renew_failed'));
+      setRenewError(msg);
+      toast.error(t('menu.renew_failed'), msg);
     } finally {
       setActivatingSub(false);
     }
@@ -735,38 +885,95 @@ function RestaurantDetail({
       : `أهلاً بكم إدارة (${r.store_name}) 🌿\nنود تذكيركم باشتراك المنيو الرقمي (ينتهي ${sub?.expires_at?.slice(0, 10) || ''}). يسعدنا مساعدتكم في التجديد.`
   );
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedToken(true);
-    setTimeout(() => setCopiedToken(false), 2000);
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedToken(true);
+      setTimeout(() => setCopiedToken(false), 2000);
+    } catch (err) {
+      toast.error(t('menu.copy_failed'), errorMessage(err, ''));
+    }
   };
 
-  const liveUrl = `https://menu.ouonex.com/${r.slug}`;
+  const liveUrl = `${MENU_BASE}/${r.slug}`;
+  const isLive = isPubliclyLive(r);
+
+  // C9: admin preview uses a signed 1-hour link from GET /admin/restaurants/{id}/preview-link.
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const openPreview = async () => {
+    setPreviewLoading(true);
+    // Open synchronously to avoid popup blockers, then navigate once the URL arrives.
+    const win = window.open('about:blank', '_blank');
+    try {
+      const url = await api.digitalMenu.previewLink(r.id);
+      if (!url) throw new Error(t('menu.preview_failed'));
+      if (win) {
+        win.opener = null;
+        win.location.href = url;
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      win?.close();
+      toast.error(t('menu.preview_failed'), errorMessage(err, ''));
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
       {/* Action Bar */}
-      <div className="flex items-center justify-between gap-2.5 pb-4 border-b border-ink-800/80">
-        <a
-          href={liveUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center gap-2 px-3.5 min-h-[40px] rounded-xl text-xs font-bold bg-brand-600/15 text-brand-300 border border-brand-500/30 hover:bg-brand-600/25 hover:border-brand-500/50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all duration-200 active:scale-95"
-        >
-          <Globe2 className="w-3.5 h-3.5" />
-          <span>View Live Menu</span>
-          <ExternalLink className="w-3 h-3 opacity-70" />
-        </a>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 pb-4 border-b border-ink-800/80">
+        <div className="flex flex-wrap items-center gap-2">
+          {isLive ? (
+            <a
+              href={liveUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 px-3.5 min-h-[40px] rounded-xl text-xs font-bold bg-brand-600/15 text-brand-300 border border-brand-500/30 hover:bg-brand-600/25 hover:border-brand-500/50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all duration-200 active:scale-95"
+            >
+              <Globe2 className="w-3.5 h-3.5" />
+              <span>{t('menu.view_live')}</span>
+              <ExternalLink className="w-3 h-3 opacity-70" />
+            </a>
+          ) : null}
+          <button
+            type="button"
+            onClick={openPreview}
+            disabled={previewLoading}
+            title={t('menu.preview_hint')}
+            className="flex items-center gap-2 px-3.5 min-h-[40px] rounded-xl text-xs font-bold bg-ink-850 text-ink-200 border border-ink-700/60 hover:bg-ink-800 transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
+          >
+            {previewLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
+            <span>{t('menu.preview_admin')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onTogglePublish}
+            disabled={publishing}
+            aria-pressed={!!r.menu_published}
+            title={t('menu.publish_semantics_hint')}
+            className={`flex items-center gap-2 px-3.5 min-h-[40px] rounded-xl text-xs font-bold border transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer ${
+              r.menu_published
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+                : 'bg-ink-850 text-ink-300 border-ink-700/60 hover:bg-ink-800'
+            }`}
+          >
+            {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+            <span>{r.menu_published ? t('menu.unpublish_action') : t('menu.publish_action')}</span>
+          </button>
+        </div>
 
         <div className="flex items-center gap-2">
           <button
             onClick={handleImpersonate}
             disabled={impersonating || !r.id}
             className="flex items-center gap-2 px-3.5 min-h-[40px] text-xs font-bold rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 hover:border-amber-500/50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
-            title="Login as restaurant owner"
+            title={t('menu.login_as_hint')}
           >
             <LogIn className="w-3.5 h-3.5" />
-            <span>{impersonating ? 'Connecting...' : 'Login As'}</span>
+            <span>{impersonating ? t('menu.connecting') : t('menu.login_as')}</span>
           </button>
 
           <button
@@ -774,7 +981,16 @@ function RestaurantDetail({
             className="flex items-center gap-2 px-3.5 min-h-[40px] text-xs font-bold rounded-xl bg-ink-850 text-ink-200 hover:bg-ink-800 hover:text-white border border-ink-700/60 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-all duration-200 active:scale-95 cursor-pointer"
           >
             {isEditing ? <X className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
-            <span>{isEditing ? 'Cancel' : 'Edit Restaurant'}</span>
+            <span>{isEditing ? t('common.cancel') : t('menu.edit_restaurant')}</span>
+          </button>
+
+          <button
+            onClick={onDelete}
+            className="flex items-center gap-2 px-3.5 min-h-[40px] text-xs font-bold rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition-all duration-200 active:scale-95 cursor-pointer"
+            title={t('menu.delete_title')}
+            aria-label={t('menu.delete_title')}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -802,17 +1018,17 @@ function RestaurantDetail({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-ink-100">
                   {subState === 'grace_period'
-                    ? (locale === 'ar' ? `🛡️ في مهلة الأسبوع (باقي ${sub?.grace_days_remaining ?? 0} يوم)` : `Grace Period (${sub?.grace_days_remaining ?? 0}d left)`)
+                    ? (t('menu.x_grace_period_d_left', { p0: sub?.grace_days_remaining ?? 0 }))
                     : subState === 'expiring_soon'
-                      ? (locale === 'ar' ? `⏳ الاشتراك ينتهي قريباً (باقي ${sub?.days_remaining ?? 0} يوم)` : `Expiring Soon (${sub?.days_remaining ?? 0}d left)`)
+                      ? (t('menu.x_expiring_soon_d_left', { p0: sub?.days_remaining ?? 0 }))
                       : subState === 'expired' || r.status !== 'active'
-                        ? (locale === 'ar' ? '🔒 الاشتراك منتهي / بانتظار الدفع' : 'Subscription Expired / Pending Payment')
-                        : (locale === 'ar' ? `✅ الاشتراك ساري${sub?.days_remaining ? ` (باقي ${sub.days_remaining} يوم)` : ''}` : `Active Subscription${sub?.days_remaining ? ` (${sub.days_remaining}d left)` : ''}`)}
+                        ? t('menu.x_subscription_expired_pending_payment')
+                        : (sub?.days_remaining ? t('menu.sub_active_days', { days: sub.days_remaining }) : t('menu.sub_active'))}
                 </span>
               </div>
               <p className="text-2xs text-ink-300 mt-0.5">
-                {sub?.expires_at ? `${locale === 'ar' ? 'ينتهي:' : 'Expires:'} ${sub.expires_at.slice(0, 10)}` : (locale === 'ar' ? 'بدون تاريخ انتهاء مسجل' : 'No expiry date set')}
-                {sub?.grace_ends_at ? ` • ${locale === 'ar' ? 'نهاية المهلة:' : 'Grace ends:'} ${sub.grace_ends_at.slice(0, 10)}` : ''}
+                {sub?.expires_at ? `${t('menu.x_expires')} ${sub.expires_at.slice(0, 10)}` : t('menu.x_no_expiry_date_set')}
+                {sub?.grace_ends_at ? ` • ${t('menu.x_grace_ends')} ${sub.grace_ends_at.slice(0, 10)}` : ''}
               </p>
             </div>
           </div>
@@ -826,7 +1042,7 @@ function RestaurantDetail({
                 className="flex items-center gap-1.5 px-3 min-h-[36px] rounded-xl text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/35 transition-all"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
-                <span>{locale === 'ar' ? 'واتساب' : 'WhatsApp'}</span>
+                <span>{t('menu.x_whatsapp')}</span>
               </a>
             )}
             <button
@@ -835,7 +1051,7 @@ function RestaurantDetail({
               className="flex items-center gap-1.5 px-3.5 min-h-[36px] rounded-xl text-xs font-bold bg-brand-600 hover:bg-brand-500 text-white shadow-md transition-all cursor-pointer"
             >
               <Zap className="w-3.5 h-3.5" />
-              <span>{locale === 'ar' ? (renewOpen ? 'إغلاق نموذج التجديد' : 'تجديد / تمديد المهلة') : (renewOpen ? 'Close' : 'Renew / Grace')}</span>
+              <span>{renewOpen ? t('menu.renew_close') : t('menu.renew_open')}</span>
             </button>
           </div>
         </div>
@@ -844,11 +1060,11 @@ function RestaurantDetail({
           <form onSubmit={handleManageSubscription} className="pt-3 border-t border-ink-700/60 space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {([
-                { id: 'monthly', label: locale === 'ar' ? 'شهري (30 ي)' : 'Monthly 30d', days: 30, pay: true },
-                { id: 'yearly', label: locale === 'ar' ? 'سنوي (365 ي)' : 'Yearly 365d', days: 365, pay: true },
-                { id: 'grace', label: locale === 'ar' ? 'مهلة +7 أيام 🛡️' : '+7d Grace', days: 7, pay: false },
-                { id: 'custom', label: locale === 'ar' ? 'مدة مخصصة' : 'Custom Days', days: customDays, pay: recordPayment },
-                { id: 'until_date', label: locale === 'ar' ? 'حتى تاريخ محدد 📅' : 'Until Date 📅', days: customDays, pay: recordPayment },
+                { id: 'monthly', label:t('menu.x_monthly_30d'), days: 30, pay: true },
+                { id: 'yearly', label:t('menu.x_yearly_365d'), days: 365, pay: true },
+                { id: 'grace', label:t('menu.x_7d_grace'), days: 7, pay: false },
+                { id: 'custom', label:t('menu.x_custom_days'), days: customDays, pay: recordPayment },
+                { id: 'until_date', label:t('menu.x_until_date'), days: customDays, pay: recordPayment },
               ] as const).map(opt => (
                 <button
                   key={opt.id}
@@ -856,8 +1072,10 @@ function RestaurantDetail({
                   onClick={() => {
                     setRenewPlan(opt.id);
                     setCustomDays(opt.days);
-                    setRecordPayment(opt.pay);
+                    setRecordPayment(opt.id === 'custom' || opt.id === 'until_date' ? true : opt.pay);
+                    setRenewError('');
                   }}
+                  aria-pressed={renewPlan === opt.id}
                   className={`px-2.5 py-2 rounded-xl text-2xs font-bold border transition-all cursor-pointer ${
                     renewPlan === opt.id
                       ? 'bg-brand-600 text-white border-brand-400'
@@ -873,11 +1091,12 @@ function RestaurantDetail({
               {renewPlan === 'until_date' && (
                 <div>
                   <label className="block text-3xs text-ink-300 mb-1">
-                    {locale === 'ar' ? 'تفعيل حتى تاريخ' : 'Activate Until Date'}
+                    {t('menu.x_activate_until_date')}
                   </label>
                   <input
                     type="date"
-                    min={new Date().toISOString().slice(0, 10)}
+                    required
+                    min={localDateISO()}
                     value={untilDate}
                     onChange={e => setUntilDate(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100"
@@ -889,8 +1108,8 @@ function RestaurantDetail({
                 <div>
                   <label className="block text-3xs text-ink-300 mb-1">
                     {renewPlan === 'grace'
-                      ? (locale === 'ar' ? 'أيام المهلة' : 'Grace Days')
-                      : (locale === 'ar' ? 'عدد أيام الاشتراك' : 'Subscription Days')}
+                      ? t('menu.x_grace_days')
+                      : t('menu.x_subscription_days')}
                   </label>
                   <input
                     type="number"
@@ -906,15 +1125,15 @@ function RestaurantDetail({
               {renewPlan !== 'grace' && (
                 <div>
                   <label className="block text-3xs text-ink-300 mb-1">
-                    {locale === 'ar' ? 'طريقة الحساب' : 'Calculation Mode'}
+                    {t('menu.x_calculation_mode')}
                   </label>
                   <select
                     value={renewMode}
                     onChange={e => setRenewMode(e.target.value as 'extend' | 'reset')}
                     className="w-full px-3 py-2 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100"
                   >
-                    <option value="extend">{locale === 'ar' ? 'إضافة فوق المتبقي (extend)' : 'Extend remaining time'}</option>
-                    <option value="reset">{locale === 'ar' ? 'بدء من اليوم (reset)' : 'Reset from today'}</option>
+                    <option value="extend">{t('menu.x_extend_remaining_time')}</option>
+                    <option value="reset">{t('menu.x_reset_from_today')}</option>
                   </select>
                 </div>
               )}
@@ -922,34 +1141,49 @@ function RestaurantDetail({
 
             {renewPlan !== 'grace' && (
               <div className="flex flex-wrap items-center gap-4">
-                <label className="inline-flex items-center gap-2 text-xs text-ink-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={recordPayment}
-                    onChange={e => setRecordPayment(e.target.checked)}
-                    className="rounded border-ink-600"
-                  />
-                  <span>{locale === 'ar' ? 'تسجيل كدفعة مالية في الإيرادات' : 'Record payment order'}</span>
-                </label>
+                {renewPlan === 'custom' || renewPlan === 'until_date' ? (
+                  <span className="text-2xs text-amber-300">{t('menu.renew_custom_records')}</span>
+                ) : (
+                  <label className="inline-flex items-center gap-2 text-xs text-ink-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recordPayment}
+                      onChange={e => setRecordPayment(e.target.checked)}
+                      className="rounded border-ink-600"
+                    />
+                    <span>{t('menu.record_payment')}</span>
+                  </label>
+                )}
 
-                {recordPayment && (
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    placeholder={locale === 'ar' ? 'المبلغ (اختياري)' : 'Amount (optional)'}
-                    value={renewAmount}
-                    onChange={e => setRenewAmount(e.target.value)}
-                    className="px-3 py-1.5 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100 w-40"
-                  />
+                {(recordPayment || renewPlan === 'custom' || renewPlan === 'until_date') && (
+                  <label className="inline-flex items-center gap-2 text-xs text-ink-200">
+                    <span>{renewPlan === 'custom' || renewPlan === 'until_date' ? t('menu.amount_required') : t('menu.amount_optional')}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      required={renewPlan === 'custom' || renewPlan === 'until_date'}
+                      placeholder={r.currency || 'EGP'}
+                      value={renewAmount}
+                      onChange={e => { setRenewAmount(e.target.value); setRenewError(''); }}
+                      className="px-3 py-1.5 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100 w-40"
+                      dir="ltr"
+                    />
+                  </label>
                 )}
               </div>
+            )}
+
+            {renewError && (
+              <p role="alert" className="text-2xs text-rose-300 flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5" /> {renewError}
+              </p>
             )}
 
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
-                placeholder={locale === 'ar' ? 'ملاحظة (اختياري، مثلاً: تجديد 60 درهم / وعد بالدفع الجمعة)' : 'Admin note (optional)'}
+                placeholder={t('menu.x_admin_note_optional')}
                 value={renewNote}
                 onChange={e => setRenewNote(e.target.value)}
                 className="flex-1 px-3 py-2 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100"
@@ -962,8 +1196,8 @@ function RestaurantDetail({
                 {activatingSub ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
                 <span>
                   {renewPlan === 'grace'
-                    ? (locale === 'ar' ? 'تطبيق المهلة الآن' : 'Apply Grace')
-                    : (locale === 'ar' ? 'تأكيد التجديد والتفعيل' : 'Confirm Renewal')}
+                    ? t('menu.x_apply_grace')
+                    : t('menu.x_confirm_renewal')}
                 </span>
               </button>
             </div>
@@ -976,23 +1210,23 @@ function RestaurantDetail({
         <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-3 animate-fade-in">
           <div className="flex items-center justify-between">
             <span className="font-bold text-amber-300 flex items-center gap-1.5">
-              <LogIn className="w-4 h-4" /> {locale === 'ar' ? 'جلسة تقمص لصاحب المطعم' : 'Restaurant Impersonation'}
+              <LogIn className="w-4 h-4" /> {t('menu.x_restaurant_impersonation')}
             </span>
-            <button onClick={() => setImpersonationModal(null)} className="text-ink-400 hover:text-white">
+            <button onClick={() => setImpersonationModal(null)} className="text-ink-400 hover:text-white" aria-label={t('common.close')} title={t('common.close')}>
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
           <p className="text-2xs text-ink-300">
-            {locale === 'ar' ? 'تم تسجيل الدخول بنجاح باسم' : 'Authenticated as'} <strong>{impersonationModal.owner?.name}</strong> ({impersonationModal.owner?.email}) {locale === 'ar' ? 'لمطعم' : 'for'} <strong>{impersonationModal.restaurant?.store_name}</strong>.
+            {t('menu.x_authenticated_as')} <strong>{impersonationModal.owner?.name}</strong> ({impersonationModal.owner?.email}) {t('menu.x_for')} <strong>{impersonationModal.restaurant?.store_name}</strong>.
           </p>
           <div className="flex items-center gap-2 p-2 rounded-lg bg-ink-950/80 border border-ink-800">
             <span className="font-mono text-3xs text-ink-400 truncate flex-1">{impersonationModal.impersonation_token}</span>
             <button
-              onClick={() => copyToClipboard(impersonationModal.impersonation_token)}
+              onClick={() => copyToClipboard(impersonationModal.impersonation_token ?? '')}
               className="flex items-center gap-1 text-3xs text-brand-400 hover:text-brand-300 shrink-0 font-medium"
             >
               {copiedToken ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-              {copiedToken ? (locale === 'ar' ? 'تم النسخ' : 'Copied') : (locale === 'ar' ? 'نسخ الرمز' : 'Copy Token')}
+              {copiedToken ? t('menu.x_copied') : t('menu.x_copy_token')}
             </button>
           </div>
         </div>
@@ -1010,10 +1244,15 @@ function RestaurantDetail({
         <form onSubmit={handleSave} className="p-5 rounded-2xl bg-ink-950/90 border border-ink-800/80 space-y-4 shadow-soft animate-fade-in">
           <h4 className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-2">
             <Edit3 className="w-4 h-4" />
-            <span>Edit Restaurant Details</span>
+            <span>{t('menu.edit_details')}</span>
           </h4>
+          {saveError && (
+            <p role="alert" className="text-2xs text-rose-300 flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5" /> {saveError}
+            </p>
+          )}
           <div>
-            <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">Restaurant Name</label>
+            <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">{t('menu.restaurant_name')}</label>
             <input
               type="text"
               required
@@ -1024,10 +1263,15 @@ function RestaurantDetail({
           </div>
 
           <div>
-            <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">URL Slug</label>
+            <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">{t('menu.url_slug')}</label>
             <input
               type="text"
               required
+              dir="ltr"
+              pattern="[a-z0-9]+(-[a-z0-9]+)*"
+              minLength={3}
+              maxLength={60}
+              title={t('menu.slug_rules')}
               value={formData.slug}
               onChange={e => setFormData({ ...formData, slug: e.target.value })}
               className="input w-full min-h-[42px] rounded-xl px-3.5 text-xs font-mono font-bold"
@@ -1040,41 +1284,47 @@ function RestaurantDetail({
               <select
                 value={formData.status}
                 onChange={e => setFormData({ ...formData, status: e.target.value as RestaurantStatus })}
+                aria-label={t('common.status')}
                 className="input w-full min-h-[42px] rounded-xl px-3 text-xs bg-ink-950 font-medium cursor-pointer"
               >
-                <option value="active">{locale === 'ar' ? 'مفعل (Active)' : 'Active'}</option>
-                <option value="trial">{locale === 'ar' ? 'تجريبي (Trial)' : 'Trial'}</option>
-                <option value="pending_payment">{locale === 'ar' ? 'في انتظار الدفع' : 'Pending Payment'}</option>
-                <option value="pending_approval">{locale === 'ar' ? 'في انتظار المراجعة' : 'Pending Approval'}</option>
-                <option value="suspended">{locale === 'ar' ? 'موقوف (Suspended)' : 'Suspended'}</option>
-                <option value="inactive">{locale === 'ar' ? 'معطل (Inactive)' : 'Inactive'}</option>
+                {formData.status === 'trial_pending' && <option value="trial_pending">{t('status.trial_pending')}</option>}
+                <option value="active">{t('status.active')}</option>
+                <option value="trial">{t('status.trial')}</option>
+                <option value="pending_payment">{t('status.pending_payment')}</option>
+                <option value="pending_approval">{t('status.pending_approval')}</option>
+                <option value="suspended">{t('status.suspended')}</option>
+                <option value="inactive">{t('status.inactive')}</option>
               </select>
             </div>
             <div>
-              <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">{locale === 'ar' ? 'نشر المنيو للجمهور' : 'Menu Published'}</label>
-              <select
-                value={formData.menu_published ? 'yes' : 'no'}
-                onChange={e => setFormData({ ...formData, menu_published: e.target.value === 'yes' })}
-                className="input w-full min-h-[42px] rounded-xl px-3 text-xs bg-ink-950 font-medium cursor-pointer"
-              >
-                <option value="yes">{locale === 'ar' ? 'منشور (مفعل)' : 'Published'}</option>
-                <option value="no">{locale === 'ar' ? 'غير منشور (مخفي)' : 'Unpublished'}</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">{locale === 'ar' ? 'العملة' : 'Currency'}</label>
+              <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">{t('menu.currency')}</label>
               <select
                 value={formData.currency}
                 onChange={e => setFormData({ ...formData, currency: e.target.value })}
+                aria-label={t('menu.currency')}
                 className="input w-full min-h-[42px] rounded-xl px-3 text-xs bg-ink-950 font-medium cursor-pointer"
               >
-                <option value="EGP">{locale === 'ar' ? 'جنيه مصري (EGP)' : 'Egyptian Pound (EGP)'}</option>
-                <option value="SAR">{locale === 'ar' ? 'ريال سعودي (SAR)' : 'Saudi Riyal (SAR)'}</option>
-                <option value="USD">{locale === 'ar' ? 'دولار أمريكي (USD)' : 'US Dollar (USD)'}</option>
-                <option value="AED">{locale === 'ar' ? 'درهم إماراتي (AED)' : 'UAE Dirham (AED)'}</option>
+                {!formData.currency && <option value="">{t('menu.currency_unknown')}</option>}
+                {formData.currency && !CURRENCIES.includes(formData.currency) && <option value={formData.currency}>{formData.currency}</option>}
+                {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
+            <div>
+              <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">{t('menu.delivery_fee')}</label>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                dir="ltr"
+                value={formData.delivery_fee}
+                placeholder={t('menu.not_set')}
+                onChange={e => setFormData({ ...formData, delivery_fee: e.target.value })}
+                aria-label={t('menu.delivery_fee')}
+                className="input w-full min-h-[42px] rounded-xl px-3 text-xs bg-ink-950 font-medium"
+              />
+            </div>
           </div>
+          <p className="text-3xs text-ink-500">{t('menu.publish_separate_hint')}</p>
 
           <div className="pt-2 flex justify-end gap-2.5">
             <button
@@ -1097,18 +1347,20 @@ function RestaurantDetail({
       ) : null}
 
       <div className="flex items-center gap-3">
-        <StatusBadge status={r.status || 'active'} />
+        <StatusBadge status={r.status || 'draft'} />
         <PlanBadge plan={r.plan || 'free'} />
-        <span className="text-xs text-ink-400 ml-auto">{locale === 'ar' ? `تاريخ الانضمام ${date(r.created_at || new Date().toISOString())}` : `Joined ${date(r.created_at || new Date().toISOString())}`}</span>
+        <span className="text-xs text-ink-400 ms-auto">{t('menu.joined', { date: r.created_at ? date(r.created_at) : '—' })}</span>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <DetailStat label={locale === 'ar' ? 'الأقسام' : 'Categories'} value={num(r.categories_count ?? 0)} />
-        <DetailStat label={locale === 'ar' ? 'الأطباق والمنتجات' : 'Products'} value={num(r.products_count ?? 0)} />
+        <DetailStat label={t('menu.x_categories')} value={num(r.categories_count ?? 0)} />
+        <DetailStat label={t('menu.x_products')} value={num(r.products_count ?? 0)} />
         <DetailStat label={t('menu.th_orders')} value={num(r.orders_count ?? 0)} />
         <DetailStat label={t('menu.kpi_ai_scans')} value={num(r.ai_scans_count ?? 0)} />
-        <DetailStat label={t('menu.kpi_ai_cost')} value={egp(r.ai_cost ?? 0)} />
-        <DetailStat label={locale === 'ar' ? 'نشر المنيو' : 'Menu Published'} value={r.menu_published ? (locale === 'ar' ? 'نعم' : 'Yes') : (locale === 'ar' ? 'لا' : 'No')} />
+        <DetailStat label={`${t('menu.kpi_ai_cost')} (USD)`} value={usd(r.ai_cost ?? 0)} />
+        <DetailStat label={t('menu.currency')} value={r.currency || '—'} />
+        <DetailStat label={t('menu.delivery_fee')} value={r.delivery_fee === null || r.delivery_fee === undefined || r.delivery_fee === '' ? '—' : money(Number(r.delivery_fee), r.currency, { precise: true })} />
+        <DetailStat label={t('menu.x_menu_published')} value={r.menu_published ? t('menu.x_yes') : t('menu.x_no')} />
       </div>
 
       {/* Owner Profile Management Card */}
@@ -1121,19 +1373,19 @@ function RestaurantDetail({
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold text-ink-100">{r.owner}</span>
-                <span className="text-3xs font-mono px-2 py-0.5 rounded-md bg-ink-800/90 text-ink-400 border border-ink-700/40">UID: {r.owner_id}</span>
+                <span className="text-3xs font-mono px-2 py-0.5 rounded-md bg-ink-800/90 text-ink-400 border border-ink-700/40" dir="ltr">UID: {r.owner_id}</span>
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-ink-400 mt-1">
                 {r.owner_email && (
                   <span className="flex items-center gap-1.5 text-ink-300">
                     <Mail className="w-3.5 h-3.5 text-brand-400" />
-                    {r.owner_email}
+                    <span dir="ltr">{r.owner_email}</span>
                   </span>
                 )}
                 {r.owner_phone && (
                   <span className="flex items-center gap-1.5 text-ink-300">
                     <Phone className="w-3.5 h-3.5 text-emerald-400" />
-                    {r.owner_phone}
+                    <span dir="ltr">{r.owner_phone}</span>
                   </span>
                 )}
               </div>
@@ -1145,10 +1397,10 @@ function RestaurantDetail({
               type="button"
               onClick={() => setIsEditingOwner(!isEditingOwner)}
               className="flex items-center gap-1.5 px-3 min-h-[38px] rounded-xl text-2xs font-semibold bg-ink-850 hover:bg-ink-800 text-ink-200 border border-ink-700/60 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-all duration-200 active:scale-95 cursor-pointer"
-              title={locale === 'ar' ? 'تعديل بيانات بروفايل المالك' : 'Edit Owner Profile'}
+              title={t('menu.x_edit_owner_profile')}
             >
               {isEditingOwner ? <X className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
-              <span>{isEditingOwner ? (locale === 'ar' ? 'إلغاء' : 'Cancel') : (locale === 'ar' ? 'تعديل الحساب' : 'Edit Account')}</span>
+              <span>{isEditingOwner ? t('menu.x_cancel') : t('menu.x_edit_account')}</span>
             </button>
 
             <button
@@ -1156,10 +1408,10 @@ function RestaurantDetail({
               onClick={handleDeleteOwner}
               disabled={deletingOwner}
               className="flex items-center gap-1.5 px-3 min-h-[38px] rounded-xl text-2xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
-              title={locale === 'ar' ? 'حذف حساب المالك نهائياً' : 'Delete Owner Account'}
+              title={t('menu.x_delete_owner_account')}
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>{deletingOwner ? (locale === 'ar' ? 'جاري الحذف...' : 'Deleting...') : (locale === 'ar' ? 'حذف الحساب' : 'Delete Account')}</span>
+              <span>{deletingOwner ? t('menu.x_deleting') : t('menu.x_delete_account')}</span>
             </button>
           </div>
         </div>
@@ -1169,11 +1421,11 @@ function RestaurantDetail({
           <form onSubmit={handleSaveOwner} className="pt-4 border-t border-ink-800/80 space-y-3.5 animate-fade-in">
             <h5 className="text-2xs font-bold uppercase tracking-wider text-brand-400 flex items-center gap-1.5">
               <Edit3 className="w-3.5 h-3.5" />
-              <span>{locale === 'ar' ? 'تعديل بيانات حساب المالك' : 'Edit Owner Profile Details'}</span>
+              <span>{t('menu.x_edit_owner_profile_details')}</span>
             </h5>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1">{locale === 'ar' ? 'الاسم بالكامل' : 'Full Name'}</label>
+                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1">{t('menu.x_full_name')}</label>
                 <input
                   type="text"
                   required
@@ -1183,7 +1435,7 @@ function RestaurantDetail({
                 />
               </div>
               <div>
-                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1">{locale === 'ar' ? 'البريد الإلكتروني' : 'Email Address'}</label>
+                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1">{t('menu.x_email_address')}</label>
                 <input
                   type="email"
                   required
@@ -1193,7 +1445,7 @@ function RestaurantDetail({
                 />
               </div>
               <div>
-                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1">{locale === 'ar' ? 'رقم الهاتف' : 'Phone Number'}</label>
+                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1">{t('menu.x_phone_number')}</label>
                 <input
                   type="text"
                   value={ownerFormData.phone}
@@ -1203,7 +1455,7 @@ function RestaurantDetail({
                 />
               </div>
               <div>
-                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1">{locale === 'ar' ? 'كلمة المرور الجديدة (اختياري)' : 'New Password (Optional)'}</label>
+                <label className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1">{t('menu.x_new_password_optional')}</label>
                 <input
                   type="password"
                   value={ownerFormData.password}
@@ -1227,12 +1479,13 @@ function RestaurantDetail({
                 className="min-h-[38px] px-5 rounded-xl text-xs font-bold bg-brand-500 hover:bg-brand-400 text-white shadow-md transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>{savingOwner ? (locale === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (locale === 'ar' ? 'حفظ التعديلات' : 'Save Changes')}</span>
+                <span>{savingOwner ? t('menu.x_saving') : t('menu.x_save_changes')}</span>
               </button>
             </div>
           </form>
         )}
       </div>
+      {confirmDialog}
     </div>
   );
 }
@@ -1247,7 +1500,7 @@ function DetailStat({ label, value }: { label: string; value: string }) {
 }
 
 function AITab() {
-  const { locale } = useLocale();
+  const { t } = useLocale();
   const [summary, setSummary] = useState<AIUsageSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -1268,7 +1521,7 @@ function AITab() {
   if (error) {
     return (
       <ErrorState
-        message={locale === 'ar' ? 'فشل تحميل بيانات استهلاك الذكاء الاصطناعي.' : 'Failed to load AI usage data.'}
+        message={t('menu.x_failed_to_load_ai_usage_data')}
         onRetry={loadAi}
       />
     );
@@ -1278,28 +1531,28 @@ function AITab() {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <KPICard label={locale === 'ar' ? 'إجمالي عمليات المسح' : 'Total Scans'} value={summary.totalScans} format="num" icon={<Sparkles className="w-4 h-4" />} />
-        <KPICard label={locale === 'ar' ? 'معدل النجاح (%)' : 'Success Rate (%)'} value={summary.successRate} format="num" icon={<CheckCircle2 className="w-4 h-4" />} accent="success" />
-        <KPICard label={locale === 'ar' ? 'المحاولات الفاشلة' : 'Failed'} value={summary.failedCount} format="num" icon={<AlertCircle className="w-4 h-4" />} accent="danger" />
-        <KPICard label={locale === 'ar' ? 'التكلفة الإجمالية' : 'Total Cost'} value={summary.totalCost} format="egp" icon={<UtensilsCrossed className="w-4 h-4" />} accent="warning" />
+        <KPICard label={t('menu.x_total_scans')} value={summary.totalScans} format="num" icon={<Sparkles className="w-4 h-4" />} />
+        <KPICard label={t('menu.x_success_rate')} value={summary.successRate} format="num" icon={<CheckCircle2 className="w-4 h-4" />} accent="success" />
+        <KPICard label={t('menu.x_failed')} value={summary.failedCount} format="num" icon={<AlertCircle className="w-4 h-4" />} accent="danger" />
+        <KPICard label={`${t('menu.ai_total_cost')} (USD)`} value={summary.totalCost} display={usd(summary.totalCost)} icon={<UtensilsCrossed className="w-4 h-4" />} accent="warning" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
           <h3 className="text-sm font-bold text-ink-100 mb-4 flex items-center justify-between">
-            <span>{locale === 'ar' ? 'التكلفة عبر الزمن' : 'Cost Over Time'}</span>
+            <span>{t('menu.x_cost_over_time')}</span>
             <span className="text-2xs font-medium text-amber-400/80 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">
-              {locale === 'ar' ? 'بالجنيه المصري' : 'EGP Billing'}
+              {t('menu.ai_usd_billing')}
             </span>
           </h3>
-          <LineChart data={summary.costOverTime.map(c => ({ date: c.date, value: c.cost }))} height={200} color={CHART_COLORS.warning} format={n => `EGP ${n}`} />
+          <LineChart data={summary.costOverTime.map(c => ({ date: c.date, value: c.cost }))} height={200} color={CHART_COLORS.warning} format={n => usd(n)} />
         </div>
         <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
-          <h3 className="text-sm font-bold text-ink-100 mb-4">{locale === 'ar' ? 'أبرز الأخطاء' : 'Top Errors'}</h3>
+          <h3 className="text-sm font-bold text-ink-100 mb-4">{t('menu.x_top_errors')}</h3>
           {summary.topErrors.length === 0 ? (
             <div className="h-[180px] flex flex-col items-center justify-center text-ink-400 text-xs">
               <CheckCircle2 className="w-6 h-6 text-emerald-400 mb-2" />
-              <span>{locale === 'ar' ? 'لا توجد أخطاء مسجلة حالياً' : 'No recorded AI errors'}</span>
+              <span>{t('menu.x_no_recorded_ai_errors')}</span>
             </div>
           ) : (
             <div className="space-y-3">
@@ -1322,7 +1575,7 @@ function AITab() {
       </div>
 
       <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
-        <h3 className="text-sm font-bold text-ink-100 mb-4">{locale === 'ar' ? 'عمليات المسح حسب المطعم' : 'Scans by Restaurant'}</h3>
+        <h3 className="text-sm font-bold text-ink-100 mb-4">{t('menu.x_scans_by_restaurant')}</h3>
         <BarChart
           data={summary.byRestaurant.map((r, i) => ({ label: r.name.split(' ').slice(0, 2).join(' '), value: r.scans, color: i % 2 === 0 ? CHART_COLORS.brand : CHART_COLORS.accent }))}
           height={220}
@@ -1334,14 +1587,13 @@ function AITab() {
 }
 
 function OrdersTab() {
-  const { t, locale } = useLocale();
+  const { t } = useLocale();
   const [rows, setRows] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [notImplemented] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1359,37 +1611,29 @@ function OrdersTab() {
 
   useEffect(() => { load(); }, [load]);
 
-  if (notImplemented) {
-    return (
-      <div className="card">
-        <EmptyState icon={<ShoppingBag className="w-5 h-5" />} title={locale === 'ar' ? 'الطلبات غير مسجلة بعد لهذا المنتج' : 'Orders not yet tracked for this product'} message={locale === 'ar' ? 'لم يتم تفعيل نموذج الطلبات بعد.' : 'The Digital Menu backend hasn\'t shipped an Order model yet. Check back once the endpoint is live.'} />
-      </div>
-    );
-  }
-
-  if (error) return <ErrorState message={locale === 'ar' ? 'فشل تحميل الطلبات.' : 'Failed to load orders.'} onRetry={load} />;
+  if (error) return <ErrorState message={t('menu.x_failed_to_load_orders')} onRetry={load} />;
 
   const filters: FilterItem[] = [
     {
       type: 'select', label: t('common.status'), value: statusFilter,
       options: [
         { label: t('common.all'), value: 'all' },
-        { label: locale === 'ar' ? 'قيد الانتظار' : 'Pending', value: 'pending' },
-        { label: locale === 'ar' ? 'جاري التحضير' : 'Preparing', value: 'preparing' },
-        { label: locale === 'ar' ? 'جاهز' : 'Ready', value: 'ready' },
-        { label: locale === 'ar' ? 'مكتمل' : 'Completed', value: 'completed' },
-        { label: locale === 'ar' ? 'ملغي' : 'Cancelled', value: 'cancelled' },
+        { label:t('menu.x_pending'), value: 'pending' },
+        { label:t('menu.x_preparing'), value: 'preparing' },
+        { label:t('menu.x_ready'), value: 'ready' },
+        { label:t('menu.x_completed'), value: 'completed' },
+        { label:t('menu.x_cancelled'), value: 'cancelled' },
       ],
       onChange: v => { setStatusFilter(v); setPage(1); },
     },
   ];
 
   const columns: Column<Order>[] = [
-    { key: 'id', header: locale === 'ar' ? 'رقم الطلب' : 'Order ID', sortValue: r => r.id, render: r => <span className="font-mono text-xs text-ink-100">{r.id}</span> },
+    { key: 'id', header:t('menu.x_order_id'), sortValue: r => r.id, render: r => <span className="font-mono text-xs text-ink-100">{r.id}</span> },
     { key: 'restaurant', header: t('menu.th_restaurant'), sortValue: r => r.restaurant_name, render: r => <span className="text-ink-100">{r.restaurant_name}</span> },
-    { key: 'customer', header: locale === 'ar' ? 'العميل' : 'Customer', sortValue: r => r.customer, render: r => <span className="text-xs text-ink-300">{r.customer}</span> },
-    { key: 'items', header: locale === 'ar' ? 'عدد الأصناف' : 'Items', sortValue: r => r.items, render: r => <span className="tabular-nums text-ink-200">{r.items}</span> },
-    { key: 'total', header: t('finance.th_amount'), sortValue: r => r.total, render: r => <span className="font-semibold text-ink-100 tabular-nums">{egp(r.total)}</span> },
+    { key: 'customer', header:t('menu.x_customer'), sortValue: r => r.customer, render: r => <span className="text-xs text-ink-300">{r.customer}</span> },
+    { key: 'items', header:t('menu.x_items'), sortValue: r => r.items, render: r => <span className="tabular-nums text-ink-200">{r.items}</span> },
+    { key: 'total', header: t('finance.th_amount'), sortValue: r => r.total, render: r => <span className="font-semibold text-ink-100 tabular-nums">{money(r.total, r.currency)}</span> },
     { key: 'status', header: t('common.status'), sortValue: r => r.status, render: r => <StatusBadge status={r.status} /> },
     { key: 'date', header: t('common.date'), sortValue: r => r.created_at, render: r => <span className="text-xs text-ink-400">{date(r.created_at)}</span> },
   ];
@@ -1407,7 +1651,7 @@ function OrdersTab() {
         perPage={10}
         total={total}
         onPageChange={setPage}
-        emptyTitle={locale === 'ar' ? 'لا توجد طلبات' : 'No orders found'}
+        emptyTitle={t('menu.x_no_orders_found')}
       />
     </>
   );

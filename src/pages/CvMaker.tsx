@@ -2,16 +2,15 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   FileText, Download, Zap,
   RefreshCw, BarChart2, Layers,
-  Briefcase, Palette, Users, ShoppingCart, TrendingUp,
-  Search, Flame, Award, Filter, ArrowUpRight, Settings, Inbox, CheckCircle2
+  Briefcase, Palette, Users, ShoppingCart,
+  Search, Flame, Award, ArrowUpRight, Settings, Inbox, CheckCircle2, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { PageHeader } from '@/components/Layout';
 import { KPICard } from '@/components/KPICard';
-import { EmptyState } from '@/components/EmptyState';
 import { useToast } from '@/context/ToastContext';
 import { useLocale } from '@/context/LocaleContext';
-import { api } from '@/lib/api';
-import { timeAgo, num, egp } from '@/lib/format';
+import { api, errorMessage } from '@/lib/api';
+import { timeAgo } from '@/lib/format';
 import { AppUsersManager } from '@/components/AppUsersManager';
 import { AppSettingsManager } from '@/components/AppSettingsManager';
 
@@ -34,10 +33,24 @@ interface CvStats {
   categories: Array<{ name: string; count: number; percentage: number }>;
 }
 
+interface CvRow {
+  id: string | number;
+  candidate_name?: string;
+  job_title?: string;
+  template_name?: string;
+  is_paid?: boolean;
+  is_vip?: boolean;
+  phone?: string;
+  user_email?: string;
+  downloads_count?: number;
+  created_at?: string;
+}
+
+const CV_PER_PAGE = 20;
+
 export function CvMaker() {
   const toast = useToast();
   const { t, locale } = useLocale();
-  const [loading, setLoading] = useState(true);
   
   // Real data state
   const [stats, setStats] = useState<CvStats>({
@@ -49,8 +62,12 @@ export function CvMaker() {
     template_sales: [],
     categories: [],
   });
-  const [resumes, setResumes] = useState<any[]>([]);
+  const [resumes, setResumes] = useState<CvRow[]>([]);
   const [loadingResumes, setLoadingResumes] = useState(false);
+  const [resumesError, setResumesError] = useState<string | null>(null);
+  const [resumePage, setResumePage] = useState(1);
+  const [resumeTotal, setResumeTotal] = useState(0);
+  const [debouncedResumeSearch, setDebouncedResumeSearch] = useState('');
 
   const [activeTab, setActiveTab] = useState<'analytics' | 'template_sales' | 'users' | 'gallery' | 'settings' | 'recent'>('template_sales');
 
@@ -70,33 +87,39 @@ export function CvMaker() {
         setStats(res.data);
       }
     } catch (err) {
-      console.error('Failed to load CV Maker stats:', err);
+      toast.error(t('sys.cv_stats_failed'), errorMessage(err, t('common.load_failed')));
     }
-  }, []);
+  }, [t, toast]);
 
-  const fetchResumes = useCallback(async (tpl?: string) => {
+  // DASH-04: debounce the search box and query the server (search + template + pagination).
+  useEffect(() => {
+    const id = setTimeout(() => { setDebouncedResumeSearch(resumeSearch.trim()); setResumePage(1); }, 300);
+    return () => clearTimeout(id);
+  }, [resumeSearch]);
+
+  const fetchResumes = useCallback(async () => {
     setLoadingResumes(true);
+    setResumesError(null);
     try {
-      const res = await api.cvMaker.list({ template: tpl && tpl !== 'all' ? tpl : undefined });
-      if (res?.data) {
-        setResumes(res.data);
-      }
+      const res = await api.cvMaker.list({
+        template: selectedTemplateFilter !== 'all' ? selectedTemplateFilter : undefined,
+        search: debouncedResumeSearch || undefined,
+        page: resumePage,
+        per_page: CV_PER_PAGE,
+      });
+      const rows: CvRow[] = Array.isArray(res?.data) ? res.data : [];
+      setResumes(rows);
+      setResumeTotal(Number(res?.meta?.total ?? rows.length));
     } catch (err) {
-      console.error('Failed to load CV Maker list:', err);
+      setResumesError(errorMessage(err, t('common.load_failed')));
     } finally {
       setLoadingResumes(false);
     }
-  }, []);
+  }, [selectedTemplateFilter, debouncedResumeSearch, resumePage, t]);
 
-  useEffect(() => {
-    setLoading(true);
-    Promise.all([
-      fetchStats(),
-      fetchResumes(),
-    ]).finally(() => {
-      setLoading(false);
-    });
-  }, [fetchStats, fetchResumes]);
+  useEffect(() => { fetchStats(); }, [fetchStats]);
+
+  useEffect(() => { fetchResumes(); }, [fetchResumes]);
 
   // Filter and sort template sales
   const filteredTemplates = useMemo(() => {
@@ -124,22 +147,17 @@ export function CvMaker() {
     return list;
   }, [stats.template_sales, templateSearch, templateSort]);
 
-  // Filtered resumes for Recent CVs tab
+  // Search is server-side; the paid/free tier pill filters the current page only
+  // (the list endpoint has no tier parameter).
   const filteredResumes = useMemo(() => {
     return resumes.filter(c => {
-      const q = resumeSearch.toLowerCase().trim();
-      const matchSearch = !q ||
-        (c.candidate_name && c.candidate_name.toLowerCase().includes(q)) ||
-        (c.job_title && c.job_title.toLowerCase().includes(q)) ||
-        (c.template_name && c.template_name.toLowerCase().includes(q));
-
       const matchTier = resumeTierFilter === 'all' ||
         (resumeTierFilter === 'paid' && (c.is_paid || c.is_vip)) ||
         (resumeTierFilter === 'free' && (!c.is_paid && !c.is_vip));
 
-      return matchSearch && matchTier;
+      return matchTier;
     });
-  }, [resumes, resumeSearch, resumeTierFilter]);
+  }, [resumes, resumeTierFilter]);
 
   // Top best seller template
   const topSeller = useMemo(() => {
@@ -199,14 +217,14 @@ export function CvMaker() {
           { key: 'recent', label: t('cv.tab_recent'), icon: <Layers className="w-4 h-4" /> },
           { key: 'analytics', label: t('cv.tab_analytics'), icon: <BarChart2 className="w-4 h-4" /> },
           { key: 'gallery', label: t('cv.tab_gallery'), icon: <Palette className="w-4 h-4" /> },
-          { key: 'users', label: locale === 'ar' ? 'إدارة المستخدمين' : 'Users Management', icon: <Users className="w-4 h-4" /> },
-          { key: 'settings', label: locale === 'ar' ? 'إعدادات التطبيق' : 'App Settings', icon: <Settings className="w-4 h-4" /> },
+          { key: 'users', label: t('sys.cv.users_management'), icon: <Users className="w-4 h-4" /> },
+          { key: 'settings', label: t('sys.qr.app_settings'), icon: <Settings className="w-4 h-4" /> },
         ].map(tTab => {
           const isActive = activeTab === tTab.key;
           return (
             <button
               key={tTab.key}
-              onClick={() => setActiveTab(tTab.key as any)}
+              onClick={() => setActiveTab(tTab.key as typeof activeTab)}
               className={`flex items-center gap-2.5 px-4 min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 ease-out shrink-0 active:scale-[0.97] ${
                 isActive
                   ? 'bg-gradient-to-r from-ink-800 to-ink-850 text-brand-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] border border-ink-700/60 ring-1 ring-brand-500/20'
@@ -293,13 +311,13 @@ export function CvMaker() {
               {/* Controls */}
               <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
                 <div className="relative flex-1 md:w-60">
-                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                  <Search aria-hidden="true" className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-ink-400" />
                   <input
                     type="text"
                     placeholder={t('cv.search_placeholder')}
                     value={templateSearch}
                     onChange={e => setTemplateSearch(e.target.value)}
-                    className="input w-full pl-9 py-2 min-h-[42px] text-xs rounded-xl"
+                    className="input w-full ps-9 py-2 min-h-[42px] text-xs rounded-xl"
                   />
                 </div>
 
@@ -343,7 +361,7 @@ export function CvMaker() {
                     <th>{t('cv.th_creations')}</th>
                     <th>{t('cv.th_downloads')}</th>
                     <th>{t('cv.th_demand_status')}</th>
-                    <th className="text-right">{t('common.actions')}</th>
+                    <th className="text-end">{t('common.actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -438,11 +456,11 @@ export function CvMaker() {
                           </td>
 
                           {/* Action */}
-                          <td className="text-right">
+                          <td className="text-end">
                             <button
                               onClick={() => {
                                 setSelectedTemplateFilter(item.name);
-                                fetchResumes(item.name);
+                                setResumePage(1);
                                 setActiveTab('recent');
                               }}
                               className="text-xs text-brand-400 hover:text-brand-300 font-medium inline-flex items-center gap-1 transition-colors"
@@ -468,11 +486,11 @@ export function CvMaker() {
           <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4">
             <h3 className="text-sm font-bold text-ink-100 flex items-center gap-2">
               <Palette className="w-4 h-4 text-brand-400" />
-              <span>{locale === 'ar' ? 'أعلى قوالب السير الذاتية استخداماً' : 'Top Created Resume Templates'}</span>
+              <span>{t('sys.cv.top_created_resume_templates')}</span>
             </h3>
             {stats.templates.length === 0 ? (
               <div className="py-8 text-center text-xs text-ink-500">
-                {locale === 'ar' ? 'لا توجد بيانات قوالب مسجلة حتى الآن' : 'No template creations recorded yet in database.'}
+                {t('sys.cv.no_template_creations_recorded_yet_in')}
               </div>
             ) : (
               <div className="space-y-3.5">
@@ -497,11 +515,11 @@ export function CvMaker() {
           <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4">
             <h3 className="text-sm font-bold text-ink-100 flex items-center gap-2">
               <Briefcase className="w-4 h-4 text-brand-400" />
-              <span>{locale === 'ar' ? 'أعلى المجالات والتخصصات المهنية' : 'Top Career Categories'}</span>
+              <span>{t('sys.cv.top_career_categories')}</span>
             </h3>
             {stats.categories.length === 0 ? (
               <div className="py-8 text-center text-xs text-ink-500">
-                {locale === 'ar' ? 'لا توجد بيانات تخصصات مسجلة حتى الآن' : 'No career category data recorded yet in database.'}
+                {t('sys.cv.no_career_category_data_recorded_yet')}
               </div>
             ) : (
               <div className="space-y-3.5">
@@ -588,13 +606,11 @@ export function CvMaker() {
                     {t('cv.recent_title')}
                   </h3>
                   <span className="text-3xs font-bold px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-300 border border-brand-500/25 tabular-nums">
-                    {locale === 'ar' ? `${filteredResumes.length} سيرة ذاتية` : `${filteredResumes.length} Resumes`}
+                    {t('sys.cv_resumes_count', { n: resumeTotal })}
                   </span>
                 </div>
                 <p className="text-2xs text-ink-400 mt-0.5">
-                  {locale === 'ar' 
-                    ? 'متابعة حية ومباشرة لجميع السير الذاتية التي أنشأها المستخدمون مع تفاصيل القوالب والتنزيلات.'
-                    : 'Real-time database stream of resumes generated by users with template selection and downloads.'}
+                  {t('sys.cv.real_time_database_stream_of_resumes')}
                 </p>
               </div>
             </div>
@@ -612,7 +628,7 @@ export function CvMaker() {
                       : 'text-ink-400 hover:text-ink-200'
                   }`}
                 >
-                  {t('common.all')} ({resumes.length})
+                  {t('common.all')}
                 </button>
                 <button
                   type="button"
@@ -642,13 +658,14 @@ export function CvMaker() {
 
               {/* Search Bar */}
               <div className="relative flex-1 sm:w-60">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-ink-400" aria-hidden="true" />
                 <input
                   type="text"
-                  placeholder={locale === 'ar' ? 'بحث بالاسم، المسمى، أو القالب...' : 'Search candidate, job, template...'}
+                  placeholder={t('sys.cv_search_resumes')}
+                  aria-label={t('sys.cv_search_resumes')}
                   value={resumeSearch}
                   onChange={e => setResumeSearch(e.target.value)}
-                  className="input w-full pl-9 py-2 min-h-[42px] text-xs font-medium rounded-xl"
+                  className="input w-full ps-9 py-2 min-h-[42px] text-xs font-medium rounded-xl"
                 />
               </div>
 
@@ -658,10 +675,10 @@ export function CvMaker() {
                 onClick={() => fetchResumes()}
                 disabled={loadingResumes}
                 className="btn-secondary px-4 min-h-[42px] text-xs flex items-center gap-2 shrink-0 rounded-xl active:scale-95 transition-all"
-                title={locale === 'ar' ? 'تحديث البيانات' : 'Refresh'}
+                title={t('sys.cv.refresh')}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingResumes ? 'animate-spin text-brand-400' : ''}`} />
-                <span className="hidden sm:inline">{locale === 'ar' ? 'تحديث' : 'Refresh'}</span>
+                <span className="hidden sm:inline">{t('sys.cv.refresh')}</span>
               </button>
             </div>
           </div>
@@ -670,19 +687,26 @@ export function CvMaker() {
           {selectedTemplateFilter !== 'all' && (
             <div className="px-4 py-2 bg-brand-500/10 border-b border-brand-500/20 flex items-center justify-between text-xs">
               <span className="text-ink-300">
-                {locale === 'ar' ? 'تصفية حسب القالب:' : 'Filtered by template:'}{' '}
+                {t('sys.cv.filtered_by_template')}{' '}
                 <strong className="text-brand-300 font-semibold">{selectedTemplateFilter}</strong>
               </span>
               <button
                 type="button"
                 onClick={() => {
                   setSelectedTemplateFilter('all');
-                  fetchResumes();
+                  setResumePage(1);
                 }}
                 className="text-xs text-rose-400 hover:underline font-medium"
               >
                 {t('common.clear_filter')}
               </button>
+            </div>
+          )}
+
+          {resumesError && (
+            <div role="alert" className="px-4 py-3 text-xs text-danger-300 bg-danger-500/5 border-b border-danger-500/20 flex items-center justify-between">
+              <span>{resumesError}</span>
+              <button type="button" onClick={() => fetchResumes()} className="btn-ghost text-xs">{t('state.try_again')}</button>
             </div>
           )}
 
@@ -699,12 +723,12 @@ export function CvMaker() {
               </div>
               <p className="text-sm font-bold text-ink-100 mb-1">
                 {resumeSearch.trim() || resumeTierFilter !== 'all' 
-                  ? (locale === 'ar' ? 'لا توجد سير ذاتية مطابقة للتصفية' : 'No matching resumes found')
+                  ? t('sys.cv.no_matching_resumes_found')
                   : t('cv.no_resumes_yet')}
               </p>
               <p className="text-xs text-ink-400 max-w-sm mb-3">
                 {resumeSearch.trim() || resumeTierFilter !== 'all'
-                  ? (locale === 'ar' ? 'جرّب تعديل كلمات البحث أو اختيار باقة أخرى.' : 'Try adjusting your search terms or filters.')
+                  ? t('sys.cv.try_adjusting_your_search_terms_or')
                   : t('cv.no_resumes_desc')}
               </p>
               {(resumeSearch.trim() || resumeTierFilter !== 'all') && (
@@ -829,6 +853,22 @@ export function CvMaker() {
                   })}
                 </tbody>
               </table>
+              {resumeTotal > CV_PER_PAGE && (
+                <div className="flex items-center justify-between px-4 py-3 border-t border-ink-800">
+                  <p className="text-xs text-ink-400 tabular-nums">
+                    {t('table.showing', { from: (resumePage - 1) * CV_PER_PAGE + 1, to: Math.min(resumePage * CV_PER_PAGE, resumeTotal), total: resumeTotal })}
+                  </p>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => setResumePage(p => Math.max(1, p - 1))} disabled={resumePage <= 1} className="btn-ghost p-1.5 disabled:opacity-30" aria-label={t('table.prev')}>
+                      <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
+                    </button>
+                    <span className="text-xs text-ink-300 px-2 tabular-nums">{t('table.page_of', { page: resumePage, pages: Math.max(1, Math.ceil(resumeTotal / CV_PER_PAGE)) })}</span>
+                    <button type="button" onClick={() => setResumePage(p => p + 1)} disabled={resumePage * CV_PER_PAGE >= resumeTotal} className="btn-ghost p-1.5 disabled:opacity-30" aria-label={t('table.next')}>
+                      <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

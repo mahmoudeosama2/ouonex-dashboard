@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, type ReactNode } from 'react';
+import { useMemo, createContext, useContext, useState, useCallback, type ReactNode } from 'react';
 import { CheckCircle2, XCircle, Info, AlertTriangle, X } from 'lucide-react';
 
 type ToastType = 'success' | 'error' | 'info' | 'warning';
@@ -42,19 +42,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setTimeout(() => remove(id), 4500);
   }, [remove]);
 
-  const v: ToastCtx = {
+  // Stable identity so consumers can list `toast` in hook dependency arrays safely.
+  const v: ToastCtx = useMemo(() => ({
     toast,
     addToast: (t) => toast({ type: t.type || 'info', title: t.title || t.message, message: t.title ? t.message : undefined }),
     success: (title, message) => toast({ type: 'success', title, message }),
     error: (title, message) => toast({ type: 'error', title, message }),
     info: (title, message) => toast({ type: 'info', title, message }),
     warning: (title, message) => toast({ type: 'warning', title, message }),
-  };
+  }), [toast]);
 
   return (
     <Ctx.Provider value={v}>
       {children}
-      <div className="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 w-[360px] max-w-[calc(100vw-2.5rem)]">
+      <div className="fixed bottom-5 end-5 z-[100] flex flex-col gap-2 w-[360px] max-w-[calc(100vw-2.5rem)]">
         {toasts.map(t => {
           const Icon = ICONS[t.type];
           return (

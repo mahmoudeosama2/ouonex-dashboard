@@ -20,7 +20,7 @@ const Ctx = createContext<RoleCtx | null>(null);
 
 export function RoleProvider({ children, initialRole }: { children: ReactNode; initialRole?: Role }) {
   const { admin, role: authRole } = useAuth();
-  const [role, setRole] = useState<Role>(initialRole ?? authRole ?? 'owner');
+  const [role, setRole] = useState<Role>(initialRole ?? authRole ?? 'viewer');
 
   useEffect(() => {
     if (authRole) setRole(authRole);

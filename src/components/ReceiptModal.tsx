@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { X, Receipt, Loader2, ImageIcon, ZoomIn, ZoomOut, RotateCw, Maximize2, Minimize2 } from 'lucide-react';
+import { useLocale } from '@/context/LocaleContext';
 
 interface Props {
   open: boolean;
@@ -8,6 +9,7 @@ interface Props {
 }
 
 export function ReceiptModal({ open, receiptUrl, onClose }: Props) {
+  const { t } = useLocale();
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -45,13 +47,13 @@ export function ReceiptModal({ open, receiptUrl, onClose }: Props) {
         <div className="flex items-center justify-between p-4 border-b border-ink-800 shrink-0">
           <div className="flex items-center gap-2">
             <Receipt className="w-4 h-4 text-brand-400" />
-            <h3 className="text-sm font-semibold text-ink-100">Payment Receipt</h3>
+            <h3 className="text-sm font-semibold text-ink-100">{t('sys.rc_title')}</h3>
           </div>
           <div className="flex items-center gap-1">
-            <button onClick={() => setFullscreen(f => !f)} className="btn-ghost p-1.5" title={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}>
+            <button onClick={() => setFullscreen(f => !f)} className="btn-ghost p-1.5" title={fullscreen ? t('sys.rc_exit_full') : t('sys.rc_enter_full')} aria-label={fullscreen ? t('sys.rc_exit_full') : t('sys.rc_enter_full')}>
               {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
-            <button onClick={onClose} className="btn-ghost p-1.5">
+            <button onClick={onClose} className="btn-ghost p-1.5" title={t('common.close')} aria-label={t('common.close')}>
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -59,10 +61,10 @@ export function ReceiptModal({ open, receiptUrl, onClose }: Props) {
 
         {/* Image area */}
         <div className={`flex items-center justify-center bg-ink-950 ${fullscreen ? 'flex-1 overflow-auto' : 'p-4 min-h-[300px]'}`}>
-          {!loaded && !failed && (
+          {receiptUrl && !loaded && !failed && (
             <div className="flex flex-col items-center gap-2 text-ink-400">
               <Loader2 className="w-6 h-6 animate-spin" />
-              <p className="text-xs">Loading receipt...</p>
+              <p className="text-xs">{t('sys.rc_loading')}</p>
             </div>
           )}
           {failed && (
@@ -70,14 +72,14 @@ export function ReceiptModal({ open, receiptUrl, onClose }: Props) {
               <div className="w-12 h-12 rounded-full bg-ink-800 flex items-center justify-center">
                 <ImageIcon className="w-6 h-6" />
               </div>
-              <p className="text-sm font-medium text-ink-200">Receipt image unavailable</p>
-              <p className="text-xs text-ink-500">Reference: {receiptUrl ?? 'N/A'}</p>
+              <p className="text-sm font-medium text-ink-200">{t('sys.rc_unavailable')}</p>
+              <p className="text-xs text-ink-500 break-all" dir="ltr">{t('sys.rc_reference', { ref: receiptUrl ?? '—' })}</p>
             </div>
           )}
           {receiptUrl && !failed && (
             <img
               src={receiptUrl}
-              alt="Payment receipt"
+              alt={t('sys.rc_title')}
               className={`max-w-full max-h-[400px] rounded-lg object-contain transition-all duration-200 ${loaded ? 'opacity-100' : 'opacity-0 absolute'} ${fullscreen ? 'max-h-[80vh]' : ''}`}
               style={{ transform: `scale(${zoom}) rotate(${rotation}deg)` }}
               onLoad={() => setLoaded(true)}
@@ -89,7 +91,7 @@ export function ReceiptModal({ open, receiptUrl, onClose }: Props) {
               <div className="w-12 h-12 rounded-full bg-ink-800 flex items-center justify-center">
                 <ImageIcon className="w-6 h-6" />
               </div>
-              <p className="text-sm font-medium text-ink-200">No receipt attached</p>
+              <p className="text-sm font-medium text-ink-200">{t('sys.rc_none')}</p>
             </div>
           )}
         </div>
@@ -97,15 +99,15 @@ export function ReceiptModal({ open, receiptUrl, onClose }: Props) {
         {/* Controls */}
         {loaded && !failed && (
           <div className="flex items-center justify-center gap-2 p-3 border-t border-ink-800 shrink-0">
-            <button onClick={zoomOut} disabled={zoom <= 0.5} className="btn-ghost p-2 disabled:opacity-40 disabled:cursor-not-allowed" title="Zoom out">
+            <button onClick={zoomOut} disabled={zoom <= 0.5} className="btn-ghost p-2 disabled:opacity-40 disabled:cursor-not-allowed" title={t('sys.rc_zoom_out')} aria-label={t('sys.rc_zoom_out')}>
               <ZoomOut className="w-4 h-4" />
             </button>
             <span className="text-xs text-ink-400 tabular-nums w-12 text-center">{Math.round(zoom * 100)}%</span>
-            <button onClick={zoomIn} disabled={zoom >= 3} className="btn-ghost p-2 disabled:opacity-40 disabled:cursor-not-allowed" title="Zoom in">
+            <button onClick={zoomIn} disabled={zoom >= 3} className="btn-ghost p-2 disabled:opacity-40 disabled:cursor-not-allowed" title={t('sys.rc_zoom_in')} aria-label={t('sys.rc_zoom_in')}>
               <ZoomIn className="w-4 h-4" />
             </button>
             <div className="w-px h-5 bg-ink-800 mx-1" />
-            <button onClick={rotate} className="btn-ghost p-2" title="Rotate 90°">
+            <button onClick={rotate} className="btn-ghost p-2" title={t('sys.rc_rotate')} aria-label={t('sys.rc_rotate')}>
               <RotateCw className="w-4 h-4" />
             </button>
           </div>

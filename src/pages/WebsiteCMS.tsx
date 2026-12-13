@@ -3,7 +3,7 @@ import {
   Globe2, Mail, MessageCircle, Phone, Save, Loader2, Eye, EyeOff,
   ExternalLink, GripVertical, Type, FileText, Layout,
 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, errorMessage } from '@/lib/api';
 import type { WebsiteContent, ProductInfo } from '@/lib/types';
 import { PageHeader } from '@/components/Layout';
 import { ErrorState } from '@/components/EmptyState';
@@ -84,6 +84,7 @@ function useWebsiteContent() {
 
 function GeneralTab() {
   const toast = useToast();
+  const { t } = useLocale();
   const { content, setContent, loading, error, load } = useWebsiteContent();
   const [saving, setSaving] = useState(false);
 
@@ -92,15 +93,15 @@ function GeneralTab() {
     setSaving(true);
     try {
       await api.website.updateContent(content);
-      toast.success('Contacts saved', 'Contact information has been updated');
-    } catch {
-      toast.error('Save failed', 'Could not save contact information. Please try again.');
+      toast.success(t('sys.web_contacts_saved'), t('sys.web_contacts_saved_msg'));
+    } catch (err) {
+      toast.error(t('sys.web_save_failed'), errorMessage(err, t('sys.web_contacts_failed')));
     } finally {
       setSaving(false);
     }
   };
 
-  if (error) return <ErrorState message="Failed to load website content." onRetry={load} />;
+  if (error) return <ErrorState message={t('sys.web_load_failed')} onRetry={load} />;
   if (loading || !content) return <div className="max-w-2xl space-y-4">{Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}</div>;
 
   return (
@@ -108,47 +109,47 @@ function GeneralTab() {
       <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4">
         <div className="flex items-center gap-2.5 mb-1">
           <Mail className="w-4 h-4 text-brand-400" />
-          <h3 className="text-sm font-bold text-ink-100">Contact Information</h3>
+          <h3 className="text-sm font-bold text-ink-100">{t('sys.web_contact_info')}</h3>
         </div>
 
         <div>
-          <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">Support Email Address</label>
+          <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_support_email')}</label>
           <div className="relative">
-            <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
+            <Mail className="absolute start-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
             <input
               type="email"
               value={content.contact.email}
               onChange={e => setContent(c => c ? { ...c, contact: { ...c.contact, email: e.target.value } } : c)}
-              className="input w-full pl-10 min-h-[42px] rounded-xl text-xs"
+              className="input w-full ps-10 min-h-[42px] rounded-xl text-xs"
               placeholder="support@ouonex.com"
             />
           </div>
         </div>
 
         <div>
-          <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">WhatsApp Contact Number</label>
+          <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_whatsapp')}</label>
           <div className="relative">
-            <MessageCircle className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
+            <MessageCircle className="absolute start-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
             <input
               type="tel"
               value={content.contact.whatsapp}
               onChange={e => setContent(c => c ? { ...c, contact: { ...c.contact, whatsapp: e.target.value } } : c)}
-              className="input w-full pl-10 min-h-[42px] rounded-xl text-xs"
+              className="input w-full ps-10 min-h-[42px] rounded-xl text-xs"
               placeholder="+20 100 123 4567"
             />
           </div>
-          <p className="text-2xs text-ink-500 mt-1">Include country code (e.g. +20 for Egypt)</p>
+          <p className="text-2xs text-ink-500 mt-1">{t('sys.web_country_code_hint')}</p>
         </div>
 
         <div>
-          <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">Phone Number</label>
+          <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_phone')}</label>
           <div className="relative">
-            <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
+            <Phone className="absolute start-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
             <input
               type="tel"
               value={content.contact.phone}
               onChange={e => setContent(c => c ? { ...c, contact: { ...c.contact, phone: e.target.value } } : c)}
-              className="input w-full pl-10 min-h-[42px] rounded-xl text-xs"
+              className="input w-full ps-10 min-h-[42px] rounded-xl text-xs"
               placeholder="+20 2 1234 5678"
             />
           </div>
@@ -158,7 +159,7 @@ function GeneralTab() {
       <div className="flex items-center justify-end gap-2">
         <button onClick={handleSave} disabled={saving} className="btn-primary min-h-[44px] px-6 rounded-xl font-bold active:scale-95 transition-all shadow-md flex items-center gap-2 cursor-pointer">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          <span>Save Changes</span>
+          <span>{t('sys.web_save_changes')}</span>
         </button>
       </div>
     </div>
@@ -167,6 +168,7 @@ function GeneralTab() {
 
 function SectionsTab() {
   const toast = useToast();
+  const { t } = useLocale();
   const { content, setContent, loading, error, load } = useWebsiteContent();
   const [saving, setSaving] = useState(false);
 
@@ -175,15 +177,15 @@ function SectionsTab() {
     setSaving(true);
     try {
       await api.website.updateContent(content);
-      toast.success('Sections saved', 'Landing page sections have been updated');
-    } catch {
-      toast.error('Save failed', 'Could not save sections. Please try again.');
+      toast.success(t('sys.web_sections_saved'), t('sys.web_sections_saved_msg'));
+    } catch (err) {
+      toast.error(t('sys.web_save_failed'), errorMessage(err, t('sys.web_sections_failed')));
     } finally {
       setSaving(false);
     }
   };
 
-  if (error) return <ErrorState message="Failed to load website content." onRetry={load} />;
+  if (error) return <ErrorState message={t('sys.web_load_failed')} onRetry={load} />;
   if (loading || !content) return <div className="max-w-3xl space-y-4">{Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}</div>;
 
   return (
@@ -192,11 +194,11 @@ function SectionsTab() {
       <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4">
         <div className="flex items-center gap-2.5 mb-1">
           <Type className="w-4 h-4 text-brand-400" />
-          <h3 className="text-sm font-bold text-ink-100">Hero Section</h3>
+          <h3 className="text-sm font-bold text-ink-100">{t('sys.web_hero')}</h3>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div>
-            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">Hero Title (English)</label>
+            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_hero_title_en')}</label>
             <input
               type="text"
               value={content.hero.titleEn}
@@ -205,7 +207,7 @@ function SectionsTab() {
             />
           </div>
           <div>
-            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">Hero Title (Arabic)</label>
+            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_hero_title_ar')}</label>
             <input
               type="text"
               dir="rtl"
@@ -215,7 +217,7 @@ function SectionsTab() {
             />
           </div>
           <div>
-            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">Hero Subtitle (English)</label>
+            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_hero_sub_en')}</label>
             <textarea
               value={content.hero.bodyEn}
               onChange={e => setContent(c => c ? { ...c, hero: { ...c.hero, bodyEn: e.target.value } } : c)}
@@ -223,7 +225,7 @@ function SectionsTab() {
             />
           </div>
           <div>
-            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">Hero Subtitle (Arabic)</label>
+            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_hero_sub_ar')}</label>
             <textarea
               dir="rtl"
               value={content.hero.bodyAr}
@@ -253,11 +255,11 @@ function SectionsTab() {
       <div className="card p-6 rounded-2xl border border-ink-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] space-y-4">
         <div className="flex items-center gap-2.5 mb-1">
           <FileText className="w-4 h-4 text-accent-400" />
-          <h3 className="text-sm font-bold text-ink-100">About Section</h3>
+          <h3 className="text-sm font-bold text-ink-100">{t('sys.web_about')}</h3>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div>
-            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">About Title (English)</label>
+            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_about_title_en')}</label>
             <input
               type="text"
               value={content.about.titleEn}
@@ -266,7 +268,7 @@ function SectionsTab() {
             />
           </div>
           <div>
-            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">About Title (Arabic)</label>
+            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_about_title_ar')}</label>
             <input
               type="text"
               dir="rtl"
@@ -276,7 +278,7 @@ function SectionsTab() {
             />
           </div>
           <div>
-            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">About Description (English)</label>
+            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_about_desc_en')}</label>
             <textarea
               value={content.about.bodyEn}
               onChange={e => setContent(c => c ? { ...c, about: { ...c.about, bodyEn: e.target.value } } : c)}
@@ -284,7 +286,7 @@ function SectionsTab() {
             />
           </div>
           <div>
-            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">About Description (Arabic)</label>
+            <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('sys.web_about_desc_ar')}</label>
             <textarea
               dir="rtl"
               value={content.about.bodyAr}
@@ -313,7 +315,7 @@ function SectionsTab() {
       <div className="flex items-center justify-end gap-2">
         <button onClick={handleSave} disabled={saving} className="btn-primary min-h-[44px] px-6 rounded-xl font-bold active:scale-95 transition-all shadow-md flex items-center gap-2 cursor-pointer">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          <span>Save Sections</span>
+          <span>{t('sys.web_save_sections')}</span>
         </button>
       </div>
     </div>
@@ -322,6 +324,7 @@ function SectionsTab() {
 
 function ProductsTab() {
   const toast = useToast();
+  const { t } = useLocale();
   const { content, setContent, loading, error, load } = useWebsiteContent();
   const [saving, setSaving] = useState(false);
 
@@ -337,15 +340,15 @@ function ProductsTab() {
     setSaving(true);
     try {
       await api.website.updateContent(content);
-      toast.success('Products saved', 'Product display configuration has been updated');
-    } catch {
-      toast.error('Save failed', 'Could not save product configuration. Please try again.');
+      toast.success(t('sys.web_products_saved'), t('sys.web_products_saved_msg'));
+    } catch (err) {
+      toast.error(t('sys.web_save_failed'), errorMessage(err, t('sys.web_products_failed')));
     } finally {
       setSaving(false);
     }
   };
 
-  if (error) return <ErrorState message="Failed to load website content." onRetry={load} />;
+  if (error) return <ErrorState message={t('sys.web_load_failed')} onRetry={load} />;
   if (loading || !content) return <div className="space-y-4">{Array.from({ length: 3 }).map((_, i) => <CardSkeleton key={i} />)}</div>;
 
   const visibleCount = content.products.filter(p => p.visible).length;
@@ -356,7 +359,7 @@ function ProductsTab() {
         <p className="text-sm font-semibold text-ink-300">{content.products.length} products · {visibleCount} visible on landing page</p>
         <button onClick={handleSave} disabled={saving} className="btn-primary min-h-[44px] px-6 rounded-xl font-bold active:scale-95 transition-all shadow-md flex items-center gap-2 cursor-pointer">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          <span>Save Product Config</span>
+          <span>{t('sys.web_save_products')}</span>
         </button>
       </div>
 
@@ -368,9 +371,11 @@ function ProductsTab() {
               <button
                 onClick={() => updateProduct(product.id, { visible: !product.visible })}
                 className={`relative w-11 h-6 rounded-full transition-colors active:scale-95 ${product.visible ? 'bg-brand-600' : 'bg-ink-700'}`}
-                title={product.visible ? 'Visible on landing page' : 'Hidden from landing page'}
+                title={product.visible ? t('sys.web_visible') : t('sys.web_hidden')}
+                aria-label={product.visible ? t('sys.web_visible') : t('sys.web_hidden')}
+                aria-pressed={product.visible}
               >
-                <span className={`absolute top-1/2 -translate-y-1/2 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${product.visible ? 'translate-x-5' : 'translate-x-0'}`} />
+                <span className={`absolute top-1/2 -translate-y-1/2 start-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${product.visible ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0'}`} />
               </button>
               <span className={`text-2xs ${product.visible ? 'text-success-400' : 'text-ink-500'}`}>
                 {product.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
@@ -389,7 +394,7 @@ function ProductsTab() {
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block text-2xs font-semibold text-ink-400 uppercase tracking-wider mb-1.5">Description (EN)</label>
+                  <label className="block text-2xs font-semibold text-ink-400 uppercase tracking-wider mb-1.5">{t('sys.web_desc_en')}</label>
                   <input
                     type="text"
                     value={product.description}
@@ -398,7 +403,7 @@ function ProductsTab() {
                   />
                 </div>
                 <div>
-                  <label className="block text-2xs font-semibold text-ink-400 uppercase tracking-wider mb-1.5">Description (AR)</label>
+                  <label className="block text-2xs font-semibold text-ink-400 uppercase tracking-wider mb-1.5">{t('sys.web_desc_ar')}</label>
                   <input
                     type="text"
                     dir="rtl"
@@ -410,14 +415,14 @@ function ProductsTab() {
               </div>
 
               <div className="mt-3.5">
-                <label className="block text-2xs font-semibold text-ink-400 uppercase tracking-wider mb-1.5">Destination URL</label>
+                <label className="block text-2xs font-semibold text-ink-400 uppercase tracking-wider mb-1.5">{t('sys.web_dest_url')}</label>
                 <div className="relative">
-                  <ExternalLink className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
+                  <ExternalLink className="absolute start-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-500" />
                   <input
                     type="url"
                     value={product.link ?? ''}
                     onChange={e => updateProduct(product.id, { link: e.target.value })}
-                    className="input w-full pl-10 min-h-[42px] rounded-xl text-xs font-mono"
+                    className="input w-full ps-10 min-h-[42px] rounded-xl text-xs font-mono"
                     placeholder="https://ouonex.com/..."
                   />
                 </div>
@@ -430,7 +435,7 @@ function ProductsTab() {
       <div className="flex items-center justify-end gap-2 pt-2">
         <button onClick={handleSave} disabled={saving} className="btn-primary min-h-[44px] px-6 rounded-xl font-bold active:scale-95 transition-all shadow-md flex items-center gap-2 cursor-pointer">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-          <span>Save Product Config</span>
+          <span>{t('sys.web_save_products')}</span>
         </button>
       </div>
     </div>
