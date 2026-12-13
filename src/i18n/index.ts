@@ -6,7 +6,8 @@ import { settings } from './settings';
 import { finance } from './finance';
 import { users } from './users';
 import { system } from './system';
+import { partners } from './partners';
 
 export type Dict = Record<string, { en: string; ar: string }>;
 
-export const EXTRA_DICTS: Dict[] = [common, menu, dawaty, settings, finance, users, system];
+export const EXTRA_DICTS: Dict[] = [common, menu, dawaty, settings, finance, users, system, partners];

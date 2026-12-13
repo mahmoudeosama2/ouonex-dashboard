@@ -8,7 +8,7 @@ export type InvitationStatus = 'draft' | 'published' | 'inactive' | 'archived' |
 export type RestaurantStatus = 'active' | 'suspended' | 'trial' | 'trial_pending' | 'banned' | 'inactive' | 'pending_payment' | 'pending_approval' | 'draft';
 export type Plan = 'free' | 'pro' | 'enterprise' | 'monthly' | 'yearly';
 
-export type Role = 'owner' | 'super_admin' | 'admin' | 'employee' | 'finance' | 'support' | 'sales' | 'viewer';
+export type Role = 'owner' | 'super_admin' | 'admin' | 'employee' | 'finance' | 'support' | 'sales' | 'viewer' | 'partner';
 
 export interface AdminUser {
   id: string;
@@ -421,4 +421,107 @@ export interface CrashlyticsError {
   device_model?: string;
   breadcrumbs?: { time: string; action: string; category?: string }[];
 }
+
+export interface PartnerRate {
+  id?: number;
+  product: Product;
+  commission_type: 'percentage' | 'fixed';
+  commission_value: number;
+  renewal_commission_value?: number | null;
+  is_enabled: boolean;
+}
+
+export interface PartnerItem {
+  id: number;
+  admin_id: number;
+  name: string;
+  phone?: string | null;
+  email: string;
+  referral_code: string;
+  referral_link: string;
+  status: 'active' | 'suspended';
+  credit_limit: number;
+  current_debt: number;
+  remaining_credit: number;
+  net_balance: number;
+  can_manual_activate: boolean;
+  activation_locked: boolean;
+  lock_reason?: string | null;
+  settlement_day: string;
+  last_settled_at?: string | null;
+  pending_reminder_message?: string | null;
+  discount_percent: number;
+  discount_bearer: 'company' | 'shared';
+  notes?: string | null;
+  referred_users_count: number;
+  referred_restaurants_count: number;
+  rates: PartnerRate[];
+  created_at?: string;
+}
+
+export interface PartnerCustomer {
+  id: number;
+  store_name: string;
+  slug: string;
+  status: string;
+  is_menu_published: boolean;
+  owner_name?: string | null;
+  owner_email?: string | null;
+  owner_phone?: string | null;
+  acquisition_source?: string | null;
+  referred_at?: string | null;
+  expires_at?: string | null;
+  plan_name?: string | null;
+  created_at?: string | null;
+}
+
+export interface PartnerLedgerEntry {
+  id: number;
+  partner_id: number;
+  payment_order_id?: number | null;
+  type: string;
+  direction: 'credit' | 'debit';
+  amount: number | string;
+  gross_amount: number | string;
+  company_share: number | string;
+  partner_share: number | string;
+  discount_amount: number | string;
+  discount_bearer?: string | null;
+  commission_type_snapshot?: string | null;
+  commission_value_snapshot?: number | string | null;
+  product?: string | null;
+  customer_ref_id?: string | null;
+  customer_name?: string | null;
+  payment_source: string;
+  receipt_url?: string | null;
+  note?: string | null;
+  created_at: string;
+}
+
+export interface PartnerAuditEntry {
+  id: number;
+  partner_id: number;
+  actor_admin_id?: number | null;
+  action: string;
+  target_type?: string | null;
+  target_id?: string | null;
+  metadata?: Record<string, unknown> | null;
+  ip_address?: string | null;
+  created_at: string;
+}
+
+export interface PartnerSummary {
+  total_partners: number;
+  active_partners: number;
+  locked_partners: number;
+  total_owed_to_partners: number;
+  total_owed_by_partners: number;
+}
+
+export interface PartnerDetail extends PartnerItem {
+  customers: PartnerCustomer[];
+  ledger: PartnerLedgerEntry[];
+  audit_logs: PartnerAuditEntry[];
+}
+
 

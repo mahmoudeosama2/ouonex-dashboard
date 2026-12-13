@@ -17,6 +17,8 @@ import { playPendingAlertSound } from '@/lib/audio';
 const Overview = lazy(() => import('@/pages/Overview').then(m => ({ default: m.Overview })));
 const Analytics = lazy(() => import('@/pages/Analytics').then(m => ({ default: m.Analytics })));
 const Finance = lazy(() => import('@/pages/Finance').then(m => ({ default: m.Finance })));
+const Partners = lazy(() => import('@/pages/Partners').then(m => ({ default: m.Partners })));
+const PartnerPortal = lazy(() => import('@/pages/PartnerPortal').then(m => ({ default: m.PartnerPortal })));
 const Dawaty = lazy(() => import('@/pages/Dawaty').then(m => ({ default: m.Dawaty })));
 const DigitalMenu = lazy(() => import('@/pages/DigitalMenu').then(m => ({ default: m.DigitalMenu })));
 const CvMaker = lazy(() => import('@/pages/CvMaker').then(m => ({ default: m.CvMaker })));
@@ -48,6 +50,8 @@ const MODULE_METADATA: Record<PageKey, { en: string; ar: string }> = {
   server_health: { en: 'Server Health', ar: 'صحة الخادم' },
   crashlytics: { en: 'Crashlytics Errors', ar: 'سجل الأعطال' },
   finance: { en: 'Finance & Payments', ar: 'المالية والمدفوعات' },
+  partners: { en: 'Partners & Affiliates', ar: 'الشركاء والعمولات' },
+  partner_portal: { en: 'Partner Portal', ar: 'بوابة الشريك' },
   dawaty: { en: 'Dawaty Platform', ar: 'منصة دعوتي' },
   digital_menu: { en: 'Digital Menu & Restaurants', ar: 'المنيو الرقمي والمطاعم' },
   cv_maker: { en: 'CV Maker', ar: 'صانع السيرة الذاتية' },
@@ -66,6 +70,8 @@ function renderPageComponent(p: PageKey, onNavigate: (p: PageKey) => void) {
     case 'server_health': return <ServerHealth />;
     case 'crashlytics': return <CrashlyticsErrors />;
     case 'finance': return <Finance />;
+    case 'partners': return <Partners />;
+    case 'partner_portal': return <PartnerPortal />;
     case 'dawaty': return <Dawaty />;
     case 'digital_menu': return <DigitalMenu />;
     case 'cv_maker': return <CvMaker />;
@@ -82,8 +88,9 @@ function renderPageComponent(p: PageKey, onNavigate: (p: PageKey) => void) {
 function Dashboard() {
   const { role, can } = useRole();
   const { t } = useLocale();
-  const [page, setPage] = useState<PageKey>('overview');
-  const [visitedPages, setVisitedPages] = useState<Set<PageKey>>(() => new Set(['overview']));
+  const defaultPage: PageKey = role === 'partner' ? 'partner_portal' : 'overview';
+  const [page, setPage] = useState<PageKey>(defaultPage);
+  const [visitedPages, setVisitedPages] = useState<Set<PageKey>>(() => new Set([defaultPage]));
   const [pendingCount, setPendingCount] = useState(0);
   const [supportCount, setSupportCount] = useState(0);
   const [moduleRetries, setModuleRetries] = useState<Record<string, number>>({});
@@ -94,6 +101,7 @@ function Dashboard() {
   const hasAlertedPendingRef = useRef(false);
 
   const refreshCounters = useCallback(async () => {
+    if (role === 'partner') return;
     try {
       const [pending, ov] = await Promise.allSettled([
         api.payments.pending(),
@@ -112,9 +120,17 @@ function Dashboard() {
     } catch {
       // Promise.allSettled never rejects; counters simply keep their last value.
     }
-  }, []);
+  }, [role]);
 
   useEffect(() => { refreshCounters(); }, [refreshCounters]);
+
+  useEffect(() => {
+    if (role === 'partner' && page !== 'partner_portal') {
+      setPage('partner_portal');
+    } else if (role !== 'partner' && page === 'partner_portal') {
+      setPage('overview');
+    }
+  }, [role, page]);
 
   const handleNavigate = useCallback((p: PageKey) => {
     if (canAccess(role, p)) {

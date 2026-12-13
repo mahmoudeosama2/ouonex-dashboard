@@ -9,6 +9,7 @@ export const ROLES: { id: Role; label: string; description: string }[] = [
   { id: 'support', label: 'Support (دعم فني)', description: 'Support tickets, user requests & assigned clients' },
   { id: 'finance', label: 'Finance (مالية)', description: 'Payments, subscriptions and revenue overview' },
   { id: 'viewer', label: 'Viewer (مشاهد)', description: 'Read-only access to products and overview' },
+  { id: 'partner', label: 'Partner (شريك تسويق)', description: 'Isolated portal for own referrals, customers and commission ledger' },
 ];
 
 export type PageKey =
@@ -21,6 +22,8 @@ export type PageKey =
   | 'cv_maker'
   | 'qr_me'
   | 'finance'
+  | 'partners'
+  | 'partner_portal'
   | 'ai_usage'
   | 'users'
   | 'support'
@@ -35,6 +38,7 @@ export const ALL_PAGES: { key: PageKey; labelEn: string; labelAr: string; app?: 
   { key: 'cv_maker', labelEn: 'CV Maker Studio', labelAr: 'صانع السيرة الذاتية', app: 'cv_maker' },
   { key: 'qr_me', labelEn: 'QR Me Barcode', labelAr: 'كيو آر مي', app: 'qr_me' },
   { key: 'finance', labelEn: 'Finance & Payments', labelAr: 'المالية والمدفوعات' },
+  { key: 'partners', labelEn: 'Partners & Affiliates', labelAr: 'الشركاء والعمولات' },
   { key: 'users', labelEn: 'Users & Clients', labelAr: 'إدارة العملاء والمستخدمين' },
   { key: 'ai_usage', labelEn: 'AI Scans Usage', labelAr: 'استهلاك الذكاء الاصطناعي' },
   { key: 'crashlytics', labelEn: 'Crashlytics & Errors', labelAr: 'مراقبة أخطاء التطبيقات' },
@@ -52,14 +56,15 @@ export const ALL_APPS = [
 ];
 
 export const PAGE_ACCESS: Record<Role, PageKey[]> = {
-  owner: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'ai_usage', 'users', 'support', 'settings', 'website'],
-  super_admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'ai_usage', 'users', 'support', 'settings', 'website'],
-  admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'ai_usage', 'users', 'support', 'settings', 'website'],
+  owner: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
+  super_admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
+  admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
   employee: ['overview', 'digital_menu', 'users', 'support', 'server_health'],
   sales: ['overview', 'digital_menu', 'users', 'support'],
   finance: ['overview', 'analytics', 'finance'],
   support: ['overview', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'users', 'support', 'crashlytics'],
   viewer: ['overview', 'analytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me'],
+  partner: ['partner_portal'],
 };
 
 
@@ -69,6 +74,11 @@ export function canAccess(
   customPermissions?: PageKey[] | null,
   assignedApps?: string[] | null
 ): boolean {
+  // Strict tenant isolation: Partner role can ONLY access partner_portal.
+  if (role === 'partner') return page === 'partner_portal';
+  // Partner portal is exclusively for partner accounts.
+  if (page === 'partner_portal') return false;
+
   if (role === 'owner' || (role as string) === 'super_admin') return true;
 
   // 1. If explicit custom permissions are provided for this employee, evaluate them

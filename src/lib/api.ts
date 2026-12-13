@@ -6,7 +6,8 @@ import type {
   ActivityItem, Payment, Invitation, Restaurant, RestaurantSubscription, Order, AIScan,
   AIUsageSummary, AuditLogEntry, TeamMember, HealthIndicator,
   UserSearchResult, Paginated, Product, WebsiteContent, Role, AiApiKey,
-  ServerMetrics,
+  ServerMetrics, PartnerItem, PartnerSummary, PartnerDetail, PartnerRate,
+  PartnerCustomer, PartnerLedgerEntry, PartnerAuditEntry,
 } from './types';
 
 /**
@@ -549,6 +550,75 @@ export const api = {
       http('/admin/cv-maker/stats'),
     list: (params?: { page?: number; per_page?: number; search?: string; template?: string }): Promise<Loose> =>
       http(`/admin/cv-maker/list${qs(params as Record<string, unknown>)}`),
+  },
+
+  partners: {
+    list: (params?: { search?: string; status?: string }): Promise<{ status: string; data: PartnerItem[]; summary: PartnerSummary }> =>
+      http(`/admin/partners${qs(params as Record<string, unknown>)}`, { skipCache: true }),
+    detail: (id: number): Promise<{ status: string; data: PartnerDetail }> =>
+      http(`/admin/partners/${id}`, { skipCache: true }),
+    create: (payload: {
+      name: string;
+      email: string;
+      password: string;
+      phone?: string;
+      referral_code?: string;
+      credit_limit?: number;
+      can_manual_activate?: boolean;
+      settlement_day?: string;
+      discount_percent?: number;
+      discount_bearer?: 'company' | 'shared';
+      notes?: string;
+      rates?: PartnerRate[];
+    }): Promise<{ status: string; data: PartnerItem }> =>
+      httpPost('/admin/partners', payload),
+    update: (id: number, payload: {
+      name?: string;
+      email?: string;
+      password?: string;
+      phone?: string;
+      referral_code?: string;
+      status?: 'active' | 'suspended';
+      credit_limit?: number;
+      can_manual_activate?: boolean;
+      settlement_day?: string;
+      discount_percent?: number;
+      discount_bearer?: 'company' | 'shared';
+      notes?: string;
+      rates?: PartnerRate[];
+    }): Promise<{ status: string; data: PartnerItem }> =>
+      httpPut(`/admin/partners/${id}`, payload),
+    settlement: (id: number, payload: { kind: 'payout' | 'collection'; amount: number; note?: string; receipt_url?: string }): Promise<Loose> =>
+      httpPost(`/admin/partners/${id}/settlement`, payload),
+    toggleLock: (id: number, locked: boolean, reason?: string): Promise<{ status: string; data: PartnerItem }> =>
+      httpPost(`/admin/partners/${id}/toggle-lock`, { locked, reason }),
+  },
+
+  partnerPortal: {
+    dashboard: (): Promise<{ status: string; data: { partner: PartnerItem & { total_credits: number; total_debits: number; customers_count: number } } }> =>
+      http('/admin/partner/dashboard', { skipCache: true }),
+    customers: (params?: { search?: string }): Promise<{ status: string; data: PartnerCustomer[] }> =>
+      http(`/admin/partner/customers${qs(params as Record<string, unknown>)}`, { skipCache: true }),
+    createCustomer: (payload: {
+      name: string;
+      email: string;
+      password: string;
+      phone?: string;
+      store_name: string;
+      website_language?: 'ar' | 'en' | 'bilingual';
+    }): Promise<{ status: string; data: PartnerCustomer }> =>
+      httpPost('/admin/partner/customers', payload),
+    activateCustomer: (restaurantId: number, payload: {
+      plan: 'monthly' | 'yearly' | 'custom';
+      duration_days?: number;
+      amount?: number;
+      note?: string;
+    }): Promise<Loose> =>
+      httpPost(`/admin/partner/customers/${restaurantId}/activate`, payload),
+    ledger: (): Promise<{ status: string; data: PartnerLedgerEntry[]; summary: { net_balance: number; current_debt: number; credit_limit: number; remaining_credit: number } }> =>
+      http('/admin/partner/ledger', { skipCache: true }),
+    auditLogs: (): Promise<{ status: string; data: PartnerAuditEntry[] }> =>
+      http('/admin/partner/audit-logs', { skipCache: true }),
   },
 
   system: {

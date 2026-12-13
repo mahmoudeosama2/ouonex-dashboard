@@ -8,6 +8,8 @@ export const pageComponentLoaders: Record<PageKey, () => Promise<unknown>> = {
   server_health: () => import('@/pages/ServerHealth'),
   crashlytics: () => import('@/pages/CrashlyticsErrors'),
   finance: () => import('@/pages/Finance'),
+  partners: () => import('@/pages/Partners'),
+  partner_portal: () => import('@/pages/PartnerPortal'),
   dawaty: () => import('@/pages/Dawaty'),
   digital_menu: () => import('@/pages/DigitalMenu'),
   cv_maker: () => import('@/pages/CvMaker'),
