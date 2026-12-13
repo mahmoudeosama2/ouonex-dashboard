@@ -208,6 +208,8 @@ export function formatProductLabel(product: string, productAr?: string, locale?:
         return 'منشئ السيرة الذاتية (cv_maker)';
       case 'qr_me':
         return 'باركود QR الذكي (qr_me)';
+      case 'local_store':
+        return 'متجر البراندات (local_store)';
       case 'sms_gateway':
         return 'بوابة الرسائل (sms_gateway)';
       default:

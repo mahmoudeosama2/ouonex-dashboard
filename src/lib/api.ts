@@ -8,6 +8,7 @@ import type {
   UserSearchResult, Paginated, Product, WebsiteContent, Role, AiApiKey,
   ServerMetrics, PartnerItem, PartnerSummary, PartnerDetail, PartnerRate,
   PartnerCustomer, PartnerLedgerEntry, PartnerAuditEntry,
+  LocalStoreStats, LocalStoreRow, LocalStorePayment,
 } from './types';
 
 /**
@@ -264,6 +265,14 @@ function toPaginated<T>(r: Loose, perPage = 10): Paginated<T> {
   return { data: [], meta: { page: 1, per_page: perPage, total: 0 } };
 }
 
+/** Local Store ids are numeric server-side; DataTable rows need string ids. */
+function withStringId<T extends { id: string }>(row: Loose): T {
+  return { ...(row ?? {}), id: String(row?.id ?? '') } as T;
+}
+function unwrapData<T>(r: Loose): T {
+  return (r && typeof r === 'object' && 'data' in r && r.data && !Array.isArray(r.data) ? r.data : r) as T;
+}
+
 /** C11: product scope for every /admin/users* call. */
 export type UserProduct = Product | 'all';
 function userProductParam(product?: string): string | undefined {
@@ -346,6 +355,43 @@ export const api = {
       httpPost('/admin/dawaty/invitations/bulk-delete', { ids }),
     togglePublish: (id: string): Promise<{ message: string; data: Invitation }> =>
       MOCK ? mocked(m => m.togglePublishInvitation(id)) : httpPost<{ message: string; data: Invitation }>(`/admin/dawaty/invitations/${id}/toggle-publish`),
+  },
+
+  // Local Brand Store: Core proxies /admin/local-store/* to the isolated store backend
+  // (503 LOCAL_STORE_SERVICE_UNAVAILABLE when it is unreachable).
+  localStore: {
+    stats: (): Promise<LocalStoreStats> =>
+      MOCK ? mocked(m => m.localStoreStats) : http<Loose>('/admin/local-store/stats').then(r => unwrapData<LocalStoreStats>(r)),
+    stores: (f?: { status?: string; subscription?: string; search?: string; page?: number; per_page?: number }): Promise<Paginated<LocalStoreRow>> =>
+      MOCK
+        ? mocked(m => m.localStores(f))
+        : http<Loose>(`/admin/local-store/stores${qs(f as Record<string, unknown>)}`).then(r => {
+            const p = toPaginated<Loose>(r, f?.per_page ?? 10);
+            return { ...p, data: p.data.map(row => withStringId<LocalStoreRow>(row)) };
+          }),
+    store: (id: string): Promise<LocalStoreRow> =>
+      MOCK ? mocked(m => m.localStoreDetail(id)) : http<Loose>(`/admin/local-store/stores/${id}`, { skipCache: true }).then(r => {
+        const row = withStringId<LocalStoreRow>(unwrapData<Loose>(r));
+        if (Array.isArray(row.payments)) row.payments = row.payments.map(p => withStringId<LocalStorePayment>(p));
+        return row;
+      }),
+    suspend: (id: string, reason: string): Promise<Loose> =>
+      MOCK ? delay({ data: { id, status: 'suspended', suspension_reason: reason } }) : httpPost(`/admin/local-store/stores/${id}/suspend`, { reason }),
+    unsuspend: (id: string): Promise<Loose> =>
+      MOCK ? delay({ data: { id, status: 'active' } }) : httpPost(`/admin/local-store/stores/${id}/unsuspend`),
+    activateSubscription: (id: string, data: { plan?: 'monthly' | 'yearly' | 'custom'; duration_days?: number; mode?: 'extend' | 'reset'; expires_at?: string }): Promise<Loose> =>
+      MOCK ? delay({ data: { id, status: 'active' } }) : httpPost(`/admin/local-store/stores/${id}/activate-subscription`, data),
+    payments: (f?: { status?: string; page?: number; per_page?: number }): Promise<Paginated<LocalStorePayment>> =>
+      MOCK
+        ? mocked(m => m.localStorePayments(f))
+        : http<Loose>(`/admin/local-store/payments${qs(f as Record<string, unknown>)}`).then(r => {
+            const p = toPaginated<Loose>(r, f?.per_page ?? 10);
+            return { ...p, data: p.data.map(row => withStringId<LocalStorePayment>(row)) };
+          }),
+    approvePayment: (id: string, note?: string): Promise<Loose> =>
+      MOCK ? delay({ data: { id, status: 'approved' } }) : httpPost(`/admin/local-store/payments/${id}/approve`, note ? { note } : {}),
+    rejectPayment: (id: string, reason: string): Promise<Loose> =>
+      MOCK ? delay({ data: { id, status: 'rejected', rejection_reason: reason } }) : httpPost(`/admin/local-store/payments/${id}/reject`, { reason }),
   },
 
   digitalMenu: {

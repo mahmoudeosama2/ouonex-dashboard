@@ -18,6 +18,7 @@ export type PageKey =
   | 'server_health'
   | 'crashlytics'
   | 'dawaty'
+  | 'local_store'
   | 'digital_menu'
   | 'cv_maker'
   | 'qr_me'
@@ -34,6 +35,7 @@ export const ALL_PAGES: { key: PageKey; labelEn: string; labelAr: string; app?: 
   { key: 'overview', labelEn: 'Overview', labelAr: 'نظرة عامة' },
   { key: 'analytics', labelEn: 'Analytics', labelAr: 'التحليلات والإحصائيات' },
   { key: 'dawaty', labelEn: 'Dawaty', labelAr: 'دعواتي الإلكترونية', app: 'dawaty' },
+  { key: 'local_store', labelEn: 'Local Store', labelAr: 'متجر البراندات', app: 'local_store' },
   { key: 'digital_menu', labelEn: 'Digital Menu', labelAr: 'المنيو الرقمي والمطاعم', app: 'digital_menu' },
   { key: 'cv_maker', labelEn: 'CV Maker Studio', labelAr: 'صانع السيرة الذاتية', app: 'cv_maker' },
   { key: 'qr_me', labelEn: 'QR Me Barcode', labelAr: 'كيو آر مي', app: 'qr_me' },
@@ -53,17 +55,18 @@ export const ALL_APPS = [
   { id: 'dawaty', name: 'Dawaty (منصة دعوتي)' },
   { id: 'cv_maker', name: 'CV Maker (صانع السيرة الذاتية)' },
   { id: 'qr_me', name: 'QR Me (باركود كيو ار مي)' },
+  { id: 'local_store', name: 'Local Store (متجر البراندات)' },
 ];
 
 export const PAGE_ACCESS: Record<Role, PageKey[]> = {
-  owner: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
-  super_admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
-  admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
+  owner: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
+  super_admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
+  admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
   employee: ['overview', 'digital_menu', 'users', 'support', 'server_health'],
   sales: ['overview', 'digital_menu', 'users', 'support'],
   finance: ['overview', 'analytics', 'finance'],
-  support: ['overview', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me', 'users', 'support', 'crashlytics'],
-  viewer: ['overview', 'analytics', 'dawaty', 'digital_menu', 'cv_maker', 'qr_me'],
+  support: ['overview', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'users', 'support', 'crashlytics'],
+  viewer: ['overview', 'analytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me'],
   partner: ['partner_portal'],
 };
 
@@ -92,6 +95,7 @@ export function canAccess(
     if (page === 'dawaty' && assignedApps.includes('dawaty')) return true;
     if (page === 'cv_maker' && assignedApps.includes('cv_maker')) return true;
     if (page === 'qr_me' && assignedApps.includes('qr_me')) return true;
+    if (page === 'local_store' && assignedApps.includes('local_store')) return true;
   }
 
   // 3. Overview is accessible if user has at least one permission

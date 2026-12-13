@@ -1,7 +1,7 @@
 import type { PageKey } from './rbac';
 export type { PageKey } from './rbac';
 
-export type Product = 'dawaty' | 'digital_menu' | 'cv_maker' | 'qr_me';
+export type Product = 'dawaty' | 'digital_menu' | 'cv_maker' | 'qr_me' | 'local_store';
 
 export type PaymentStatus = 'pending_review' | 'paid' | 'rejected';
 export type InvitationStatus = 'draft' | 'published' | 'inactive' | 'archived' | 'expired';
@@ -524,4 +524,74 @@ export interface PartnerDetail extends PartnerItem {
   audit_logs: PartnerAuditEntry[];
 }
 
+// ── Local Brand Store (isolated product; proxied by Core /admin/local-store/*) ──
 
+export type LocalStoreStatus = 'trial_pending' | 'active' | 'suspended' | 'expired';
+export type LocalStoreSubscriptionStatus = 'trialing' | 'active' | 'grace_period' | 'expired';
+export type LocalStorePaymentStatus = 'pending' | 'pending_review' | 'approved' | 'rejected';
+
+export interface LocalStoreStats {
+  stores_total: number;
+  stores_by_status: Record<string, number>;
+  subscriptions_by_status: Record<string, number>;
+  subscription_revenue_total: number;
+  subscription_revenue_month: number;
+  pending_payments: number;
+  merchant_orders_total: number;
+  merchant_gmv: number;
+  images_total: number;
+  new_stores_month: number;
+}
+
+export interface LocalStoreSubscription {
+  plan: string;
+  status: LocalStoreSubscriptionStatus;
+  trial_started_at?: string | null;
+  starts_at?: string | null;
+  expires_at?: string | null;
+  grace_ends_at?: string | null;
+  days_left?: number | null;
+}
+
+export interface LocalStorePayment {
+  /** Normalised to string by the API layer (DataTable rows need a string id). */
+  id: string;
+  store_id: number;
+  store_name: string;
+  store_slug: string;
+  plan: string;
+  payment_provider: string;
+  reference_id: string;
+  amount: number;
+  expected_amount: number | null;
+  currency: string;
+  status: LocalStorePaymentStatus;
+  rejection_reason?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface LocalStoreRow {
+  /** Normalised to string by the API layer (DataTable rows need a string id). */
+  id: string;
+  store_name: string;
+  slug: string;
+  status: LocalStoreStatus;
+  is_published: boolean;
+  suspension_reason?: string | null;
+  logo_url?: string | null;
+  owner: { id: number; name: string; email: string; phone?: string | null } | null;
+  subscription: LocalStoreSubscription | null;
+  products_count: number;
+  orders_count: number;
+  image_count: number;
+  image_limit: number;
+  partner_referral_code?: string | null;
+  referred_by_partner_id?: number | null;
+  acquisition_source?: string | null;
+  storefront_url?: string | null;
+  created_at: string;
+  payments?: LocalStorePayment[];
+  recent_orders?: { order_code: string; status: string; total: number; created_at: string }[];
+}

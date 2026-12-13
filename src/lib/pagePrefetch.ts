@@ -11,6 +11,7 @@ export const pageComponentLoaders: Record<PageKey, () => Promise<unknown>> = {
   partners: () => import('@/pages/Partners'),
   partner_portal: () => import('@/pages/PartnerPortal'),
   dawaty: () => import('@/pages/Dawaty'),
+  local_store: () => import('@/pages/LocalStore'),
   digital_menu: () => import('@/pages/DigitalMenu'),
   cv_maker: () => import('@/pages/CvMaker'),
   qr_me: () => import('@/pages/QrMe'),
@@ -51,6 +52,9 @@ export function prefetchPageData(key: PageKey): void {
         break;
       case 'dawaty':
         api.dawaty.invitations({ page: 1, per_page: 15 });
+        break;
+      case 'local_store':
+        api.localStore.stats();
         break;
       case 'digital_menu':
         api.digitalMenu.restaurants();

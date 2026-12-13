@@ -181,7 +181,7 @@ function TeamTab({ canManage }: { canManage: boolean }) {
       const nextApps = exists ? prev.assigned_apps.filter(a => a !== appId) : [...prev.assigned_apps, appId];
       // If toggled ON, ensure corresponding page is in permissions
       const nextPerms = [...prev.permissions];
-      if (!exists && (appId === 'digital_menu' || appId === 'dawaty' || appId === 'cv_maker' || appId === 'qr_me')) {
+      if (!exists && (appId === 'digital_menu' || appId === 'dawaty' || appId === 'cv_maker' || appId === 'qr_me' || appId === 'local_store')) {
         if (!nextPerms.includes(appId as PageKey)) {
           nextPerms.push(appId as PageKey);
         }

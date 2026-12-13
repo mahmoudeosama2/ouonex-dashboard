@@ -61,5 +61,8 @@ export function ProductBadge({ product }: { product: Product }) {
   if (product === 'qr_me') {
     return <span className="badge bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">QR Me</span>;
   }
+  if (product === 'local_store') {
+    return <span className="badge bg-sky-500/10 text-sky-300 border border-sky-500/30">Local Store</span>;
+  }
   return <span className="badge bg-brand-500/10 text-brand-300 border border-brand-500/30">Digital Menu</span>;
 }

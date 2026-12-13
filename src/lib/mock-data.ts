@@ -3,6 +3,7 @@ import type {
   ActivityItem, Payment, Invitation, Restaurant, Order, AIScan,
   AIUsageSummary, AuditLogEntry, TeamMember, HealthIndicator,
   UserSearchResult, Paginated, Product, WebsiteContent, ServerMetrics,
+  LocalStoreStats, LocalStoreRow, LocalStorePayment, LocalStoreStatus, LocalStoreSubscriptionStatus,
 } from './types';
 
 // ── helpers ──────────────────────────────────────────────
@@ -564,3 +565,102 @@ export const mockServerMetrics: ServerMetrics = {
   ],
 };
 
+// ── Local Brand Store ────────────────────────────────────
+const brandNames = ['Nile Threads', 'Cairo Kicks', 'Sahara Scents', 'Delta Denim', 'Luxor Leather', 'Alex Abayas', 'Giza Gold', 'Zamalek Linen'];
+const storeStatuses: LocalStoreStatus[] = ['active', 'active', 'trial_pending', 'suspended', 'expired', 'active', 'active', 'trial_pending'];
+const storeSubStatuses: LocalStoreSubscriptionStatus[] = ['active', 'grace_period', 'trialing', 'active', 'expired', 'active', 'trialing', 'trialing'];
+
+const localStores_seed: LocalStoreRow[] = brandNames.map((n, i) => {
+  const slug = n.toLowerCase().replace(/\s+/g, '-');
+  return {
+    id: String(i + 1),
+    store_name: n,
+    slug,
+    status: storeStatuses[i],
+    is_published: storeStatuses[i] === 'active',
+    suspension_reason: storeStatuses[i] === 'suspended' ? 'Policy violation' : null,
+    logo_url: null,
+    owner: { id: 100 + i, name: name(i), email: `owner${i + 1}@example.com`, phone: `0100000000${i}` },
+    subscription: {
+      plan: i % 3 === 0 ? 'yearly' : 'monthly',
+      status: storeSubStatuses[i],
+      trial_started_at: isoDaysAgo(40 - i),
+      starts_at: isoDaysAgo(20 - i),
+      expires_at: isoDaysFromNow(10 + i * 5),
+      grace_ends_at: storeSubStatuses[i] === 'grace_period' ? isoDaysFromNow(3) : null,
+      days_left: 10 + i * 5,
+    },
+    products_count: 12 + i * 7,
+    orders_count: 3 + i * 4,
+    image_count: 20 + i * 9,
+    image_limit: 200,
+    partner_referral_code: i % 4 === 0 ? 'PARTNER10' : null,
+    referred_by_partner_id: i % 4 === 0 ? 1 : null,
+    acquisition_source: i % 4 === 0 ? 'partner' : 'organic',
+    storefront_url: `https://shop.ouonex.com/${slug}`,
+    created_at: isoDaysAgo(60 - i * 5),
+  };
+});
+
+const localStorePayments_seed: LocalStorePayment[] = localStores_seed.slice(0, 6).map((st, i) => ({
+  id: String(i + 1),
+  store_id: Number(st.id),
+  store_name: st.store_name,
+  store_slug: st.slug,
+  plan: st.subscription?.plan ?? 'monthly',
+  payment_provider: i % 2 === 0 ? 'instapay' : 'vodafone_cash',
+  reference_id: `LS-${1000 + i}`,
+  amount: i % 3 === 0 ? 1500 : 150,
+  expected_amount: i % 3 === 0 ? 1500 : 150,
+  currency: 'EGP',
+  status: (['pending_review', 'approved', 'pending_review', 'rejected', 'approved', 'pending'] as const)[i],
+  rejection_reason: i === 3 ? 'Amount mismatch' : null,
+  reviewed_at: i === 1 || i === 3 || i === 4 ? isoDaysAgo(i) : null,
+  created_at: isoDaysAgo(i * 2),
+  metadata: null,
+}));
+
+export const localStoreStats: LocalStoreStats = {
+  stores_total: localStores_seed.length,
+  stores_by_status: { active: 4, trial_pending: 2, suspended: 1, expired: 1 },
+  subscriptions_by_status: { trialing: 3, active: 3, grace_period: 1, expired: 1 },
+  subscription_revenue_total: 4950,
+  subscription_revenue_month: 1650,
+  pending_payments: 2,
+  merchant_orders_total: 136,
+  merchant_gmv: 84500,
+  images_total: 412,
+  new_stores_month: 3,
+};
+
+export function localStores(filters?: { status?: string; subscription?: string; search?: string; page?: number; per_page?: number }): Paginated<LocalStoreRow> {
+  let rows = [...localStores_seed];
+  if (filters?.status) rows = rows.filter(r => r.status === filters.status);
+  if (filters?.subscription) rows = rows.filter(r => r.subscription?.status === filters.subscription);
+  if (filters?.search) {
+    const q = filters.search.toLowerCase();
+    rows = rows.filter(r => r.store_name.toLowerCase().includes(q) || r.slug.includes(q) || (r.owner?.email ?? '').includes(q));
+  }
+  const page = filters?.page ?? 1;
+  const per_page = filters?.per_page ?? 10;
+  const start = (page - 1) * per_page;
+  return { data: rows.slice(start, start + per_page), meta: { page, per_page, total: rows.length } };
+}
+
+export function localStoreDetail(id: string): LocalStoreRow {
+  const row = localStores_seed.find(r => r.id === id) ?? localStores_seed[0];
+  return {
+    ...row,
+    payments: localStorePayments_seed.filter(p => String(p.store_id) === row.id),
+    recent_orders: [{ order_code: `ORD-${row.id}01`, status: 'completed', total: 450, created_at: isoDaysAgo(1) }],
+  };
+}
+
+export function localStorePayments(filters?: { status?: string; page?: number; per_page?: number }): Paginated<LocalStorePayment> {
+  let rows = [...localStorePayments_seed];
+  if (filters?.status) rows = rows.filter(p => p.status === filters.status);
+  const page = filters?.page ?? 1;
+  const per_page = filters?.per_page ?? 10;
+  const start = (page - 1) * per_page;
+  return { data: rows.slice(start, start + per_page), meta: { page, per_page, total: rows.length } };
+}

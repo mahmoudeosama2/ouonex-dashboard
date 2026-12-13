@@ -20,6 +20,7 @@ const Finance = lazy(() => import('@/pages/Finance').then(m => ({ default: m.Fin
 const Partners = lazy(() => import('@/pages/Partners').then(m => ({ default: m.Partners })));
 const PartnerPortal = lazy(() => import('@/pages/PartnerPortal').then(m => ({ default: m.PartnerPortal })));
 const Dawaty = lazy(() => import('@/pages/Dawaty').then(m => ({ default: m.Dawaty })));
+const LocalStore = lazy(() => import('@/pages/LocalStore').then(m => ({ default: m.LocalStore })));
 const DigitalMenu = lazy(() => import('@/pages/DigitalMenu').then(m => ({ default: m.DigitalMenu })));
 const CvMaker = lazy(() => import('@/pages/CvMaker').then(m => ({ default: m.CvMaker })));
 const QrMe = lazy(() => import('@/pages/QrMe').then(m => ({ default: m.QrMe })));
@@ -53,6 +54,7 @@ const MODULE_METADATA: Record<PageKey, { en: string; ar: string }> = {
   partners: { en: 'Partners & Affiliates', ar: 'الشركاء والعمولات' },
   partner_portal: { en: 'Partner Portal', ar: 'بوابة الشريك' },
   dawaty: { en: 'Dawaty Platform', ar: 'منصة دعوتي' },
+  local_store: { en: 'Local Brand Store', ar: 'متجر البراندات' },
   digital_menu: { en: 'Digital Menu & Restaurants', ar: 'المنيو الرقمي والمطاعم' },
   cv_maker: { en: 'CV Maker', ar: 'صانع السيرة الذاتية' },
   qr_me: { en: 'QR Me Platform', ar: 'منصة QR Me' },
@@ -73,6 +75,7 @@ function renderPageComponent(p: PageKey, onNavigate: (p: PageKey) => void) {
     case 'partners': return <Partners />;
     case 'partner_portal': return <PartnerPortal />;
     case 'dawaty': return <Dawaty />;
+    case 'local_store': return <LocalStore />;
     case 'digital_menu': return <DigitalMenu />;
     case 'cv_maker': return <CvMaker />;
     case 'qr_me': return <QrMe />;

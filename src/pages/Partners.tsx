@@ -20,6 +20,7 @@ const PRODUCTS: { id: Product; labelAr: string; labelEn: string }[] = [
   { id: 'cv_maker', labelAr: 'صانع السيرة الذاتية', labelEn: 'CV Maker' },
   { id: 'dawaty', labelAr: 'دعوتي', labelEn: 'Dawaty' },
   { id: 'qr_me', labelAr: 'كيو آر مي', labelEn: 'QR Me' },
+  { id: 'local_store', labelAr: 'متجر البراندات', labelEn: 'Local Store' },
 ];
 
 const SETTLEMENT_DAYS = [
@@ -38,6 +39,7 @@ function defaultRates(): PartnerRate[] {
     { product: 'cv_maker', commission_type: 'percentage', commission_value: 30, renewal_commission_value: null, is_enabled: true },
     { product: 'dawaty', commission_type: 'percentage', commission_value: 30, renewal_commission_value: null, is_enabled: true },
     { product: 'qr_me', commission_type: 'percentage', commission_value: 30, renewal_commission_value: null, is_enabled: true },
+    { product: 'local_store', commission_type: 'percentage', commission_value: 30, renewal_commission_value: null, is_enabled: true },
   ];
 }
 

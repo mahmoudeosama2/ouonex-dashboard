@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import {
   LayoutDashboard, Heart, UtensilsCrossed, Wallet, Sparkles, Users, Settings,
   Menu, X, Bell, Search, ChevronDown, ShieldCheck, Activity, LogOut, Globe2, BarChart3,
-  LifeBuoy, QrCode, FileText, Server, Bug, Handshake, Briefcase,
+  LifeBuoy, QrCode, FileText, Server, Bug, Handshake, Briefcase, Store,
 } from 'lucide-react';
 import { useRole } from '@/context/RoleContext';
 import { useAuth } from '@/context/AuthContext';
@@ -17,6 +17,7 @@ const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-[18px] h-[18px]" /> },
   { key: 'analytics', label: 'Live Analytics', icon: <BarChart3 className="w-[18px] h-[18px]" /> },
   { key: 'dawaty', label: 'Dawaty', icon: <Heart className="w-[18px] h-[18px]" /> },
+  { key: 'local_store', label: 'Local Store', icon: <Store className="w-[18px] h-[18px]" /> },
   { key: 'digital_menu', label: 'Digital Menu', icon: <UtensilsCrossed className="w-[18px] h-[18px]" /> },
   { key: 'cv_maker', label: 'CV Maker Studio', icon: <FileText className="w-[18px] h-[18px]" /> },
   { key: 'qr_me', label: 'QR Me Barcode', icon: <QrCode className="w-[18px] h-[18px]" /> },
@@ -37,6 +38,7 @@ const PRODUCT_ICONS: Record<string, ReactNode> = {
   digital_menu: <UtensilsCrossed className="w-3.5 h-3.5" />,
   cv_maker: <FileText className="w-3.5 h-3.5" />,
   qr_me: <QrCode className="w-3.5 h-3.5" />,
+  local_store: <Store className="w-3.5 h-3.5" />,
 };
 
 interface Props {
