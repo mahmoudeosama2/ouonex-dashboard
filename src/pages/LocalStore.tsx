@@ -146,7 +146,7 @@ export function LocalStore() {
 
 function StoresTab({ onChanged }: { onChanged: () => void }) {
   const { t } = useLocale();
-  const { role } = useRole();
+  const { role, canApprove } = useRole();
   const readOnly = role === 'viewer';
   const toast = useToast();
   const { confirm, confirmDialog } = useConfirm();
@@ -325,10 +325,13 @@ function StoresTab({ onChanged }: { onChanged: () => void }) {
                   <span>{t('lstore.suspend')}</span>
                 </button>
               )}
-              <button type="button" disabled={busyId === r.id} onClick={() => setRenewTarget(r)} className={`${actionBtn} text-white bg-brand-600 hover:bg-brand-500 border-brand-400`}>
-                <Zap className="w-3 h-3" />
-                <span>{t('lstore.renew')}</span>
-              </button>
+              {/* Granting paid time needs the same right as approving a payment (Core: payments_review). */}
+              {canApprove && (
+                <button type="button" disabled={busyId === r.id} onClick={() => setRenewTarget(r)} className={`${actionBtn} text-white bg-brand-600 hover:bg-brand-500 border-brand-400`}>
+                  <Zap className="w-3 h-3" />
+                  <span>{t('lstore.renew')}</span>
+                </button>
+              )}
             </>
           )}
         </div>
@@ -725,6 +728,8 @@ function PaymentsTab({ onChanged }: { onChanged: () => void }) {
   ];
 
   const reviewable = (p: LocalStorePayment) => p.status === 'pending' || p.status === 'pending_review';
+  // Payments filed in the Core hub are matched by the SMS Tracker and reviewed in Finance.
+  const inFinance = (p: LocalStorePayment) => p.review_channel === 'core';
   const actionBtn = 'flex items-center gap-1 px-2 py-1 rounded-lg text-2xs font-bold border transition-colors cursor-pointer';
 
   const columns: Column<LocalStorePayment>[] = [
@@ -761,7 +766,9 @@ function PaymentsTab({ onChanged }: { onChanged: () => void }) {
     { key: 'date', header: t('lstore.th_date'), sortValue: p => p.created_at, align: 'center', render: p => <span className="text-xs text-ink-400">{p.created_at ? date(p.created_at) : '—'}</span> },
     {
       key: 'actions', header: t('lstore.th_actions'), align: 'end', render: p => (
-        !readOnly && reviewable(p) ? (
+        inFinance(p) && reviewable(p) ? (
+          <span className="text-2xs text-ink-400" title={p.core_order_id ? `#${p.core_order_id}` : undefined}>{t('lstore.review_in_finance')}</span>
+        ) : !readOnly && reviewable(p) ? (
           <div className="flex items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
             <button type="button" onClick={() => setReview({ payment: p, action: 'approve' })} className={`${actionBtn} text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/10`}>
               <CheckCircle2 className="w-3 h-3" />

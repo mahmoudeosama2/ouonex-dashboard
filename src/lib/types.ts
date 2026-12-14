@@ -570,6 +570,9 @@ export interface LocalStorePayment {
   reviewed_at?: string | null;
   created_at: string;
   metadata?: Record<string, unknown> | null;
+  /** 'core' = filed in the Core hub: auto-matched by the SMS Tracker and reviewed in Finance. */
+  review_channel?: 'core' | 'local';
+  core_order_id?: number | null;
 }
 
 export interface LocalStoreRow {

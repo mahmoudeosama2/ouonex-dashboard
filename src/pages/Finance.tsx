@@ -152,7 +152,7 @@ export function Finance() {
         revenueHistory.push({ date: key, value: revMap.get(key) || 0 });
       }
 
-      const prodMap: Record<string, number> = { dawaty: 0, digital_menu: 0, cv_maker: 0, qr_me: 0 };
+      const prodMap: Record<string, number> = { dawaty: 0, digital_menu: 0, cv_maker: 0, qr_me: 0, local_store: 0 };
       inChartCur.forEach(p => {
         if (p.product in prodMap) prodMap[p.product] += (p.submitted_amount || 0);
       });
@@ -171,6 +171,7 @@ export function Finance() {
           { label: 'Digital Menu', value: prodMap.digital_menu, color: CHART_COLORS.brand },
           { label: 'CV Maker', value: prodMap.cv_maker, color: CHART_COLORS.accent },
           { label: 'QR Me', value: prodMap.qr_me, color: CHART_COLORS.warning },
+          { label: 'Local Store', value: prodMap.local_store, color: CHART_COLORS.success },
         ],
       });
     } catch (err) {
@@ -240,6 +241,7 @@ export function Finance() {
         { label: 'Dawaty', value: 'dawaty' },
         { label: 'Digital Menu', value: 'digital_menu' },
         { label: 'QR Me', value: 'qr_me' },
+        { label: 'Local Store', value: 'local_store' },
       ],
       onChange: (v: string) => { setProductFilter(v); setPage(1); },
     },

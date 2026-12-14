@@ -74,6 +74,7 @@ export const localStore: Dict = {
   'lstore.suspend': { en: 'Suspend', ar: 'إيقاف' },
   'lstore.unsuspend': { en: 'Unsuspend', ar: 'إلغاء الإيقاف' },
   'lstore.renew': { en: 'Renew', ar: 'تجديد' },
+  'lstore.review_in_finance': { en: 'Reviewed in Finance', ar: 'تُراجع من صفحة المالية' },
   'lstore.approve': { en: 'Approve', ar: 'قبول' },
   'lstore.reject': { en: 'Reject', ar: 'رفض' },
 
