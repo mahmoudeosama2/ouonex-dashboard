@@ -358,7 +358,11 @@ export const api = {
     templates: (): Promise<DawatyTemplate[]> =>
       MOCK
         ? delay<DawatyTemplate[]>([{ template_id: 'envelope_romantic', name_ar: 'المغلف الرومانسي', name_en: 'Romantic Envelope', occasions: ['wedding'], web_param: 'envelope_romantic_orig', is_active: true, display_order: 1 }])
-        : http<Loose>('/admin/dawaty/templates', { skipCache: true }).then(r => unwrapData<DawatyTemplate[]>(r) || []),
+        : http<Loose>('/admin/dawaty/templates', { skipCache: true }).then(r => {
+            // Backend sends {data: [...]} (unwrapData keeps array-valued `data` wrapped).
+            const list = Array.isArray(r) ? r : Array.isArray(r?.data) ? r.data : Array.isArray(r?.data?.data) ? r.data.data : [];
+            return list as DawatyTemplate[];
+          }),
     toggleTemplate: (templateId: string, isActive: boolean): Promise<Loose> =>
       MOCK ? delay({ data: { template_id: templateId, is_active: isActive } }) : httpPost(`/admin/dawaty/templates/${encodeURIComponent(templateId)}/toggle`, { is_active: isActive }),
     invitations: (f?: { status?: string; page?: number; per_page?: number; search?: string }): Promise<Paginated<Invitation>> =>
