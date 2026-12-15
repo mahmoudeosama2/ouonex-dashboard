@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Heart, Eye, QrCode, Users, FileText, ChevronRight, ExternalLink,
   Sparkles, CheckCircle2, PauseCircle, Loader2, MapPin, Calendar, UserCheck,
-  Edit3, Save, X, Trash2, FileSpreadsheet, Settings, BadgeCheck, BadgeAlert,
+  Edit3, Save, X, Trash2, FileSpreadsheet, Settings, BadgeCheck, BadgeAlert, Palette,
 } from 'lucide-react';
 import { exportToCsv } from '@/lib/exportCsv';
 import { api, errorMessage } from '@/lib/api';
@@ -22,6 +22,7 @@ import { useLocale } from '@/context/LocaleContext';
 import { useToast } from '@/context/ToastContext';
 import { AppUsersManager } from '@/components/AppUsersManager';
 import { AppSettingsManager } from '@/components/AppSettingsManager';
+import { DawatyTemplatesManager } from '@/components/DawatyTemplatesManager';
 
 /** Public invitation link (C15): https://dawety.ouonex.com/i/<slug> */
 const INVITATION_BASE = 'https://dawety.ouonex.com/i/';
@@ -76,7 +77,7 @@ export function Dawaty() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [kpis, setKpis] = useState({ total: 0, published: 0, visits: 0, rsvp: 0 });
   const [usersCount, setUsersCount] = useState(0);
-  const [activeTab, setActiveTab] = useState<'invitations' | 'users' | 'settings'>('invitations');
+  const [activeTab, setActiveTab] = useState<'invitations' | 'users' | 'templates' | 'settings'>('invitations');
   const [toggling, setToggling] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
@@ -333,6 +334,11 @@ export function Dawaty() {
           )}
         </button>
 
+        <button role="tab" aria-selected={activeTab === 'templates'} onClick={() => setActiveTab('templates')} className={tabClass(activeTab === 'templates')}>
+          <Palette className="w-4 h-4" />
+          <span>{t('daw.tab_templates')}</span>
+        </button>
+
         <button role="tab" aria-selected={activeTab === 'settings'} onClick={() => setActiveTab('settings')} className={tabClass(activeTab === 'settings')}>
           <Settings className="w-4 h-4" />
           <span>{t('daw.tab_settings')}</span>
@@ -341,6 +347,8 @@ export function Dawaty() {
 
       {activeTab === 'users' ? (
         <AppUsersManager product="dawaty" productNameAr="دعوتي" productNameEn="Dawaty" icon={<Heart className="w-4 h-4 text-rose-400" />} />
+      ) : activeTab === 'templates' ? (
+        <DawatyTemplatesManager />
       ) : activeTab === 'settings' ? (
         <AppSettingsManager
           appId="dawaty"

@@ -280,6 +280,19 @@ function userProductParam(product?: string): string | undefined {
 }
 
 /** Admin settings as returned by GET /admin/settings (C11: {data, effective}). */
+/** Dawaty template as returned by GET /admin/dawaty/templates (DawatyBE registry + admin switch). */
+export interface DawatyTemplate {
+  template_id: string;
+  name_ar: string;
+  name_en: string;
+  preview_badge?: string;
+  occasions: string[];
+  web_param: string;
+  aliases?: string[];
+  is_active: boolean;
+  display_order?: number;
+}
+
 export interface AdminSettingsResponse {
   data: Record<string, Loose>;
   effective: Record<string, Loose>;
@@ -341,8 +354,13 @@ export const api = {
   },
 
   dawaty: {
-    // INT-13: Core exposes no /admin/dawaty/occasions|templates endpoints, so the dashboard
-    // does not call them; occasion/template pickers use a local list (see Dawaty.tsx).
+    /** All templates with their enable switch (disabled ones are hidden from the public site). */
+    templates: (): Promise<DawatyTemplate[]> =>
+      MOCK
+        ? delay<DawatyTemplate[]>([{ template_id: 'envelope_romantic', name_ar: 'المغلف الرومانسي', name_en: 'Romantic Envelope', occasions: ['wedding'], web_param: 'envelope_romantic_orig', is_active: true, display_order: 1 }])
+        : http<Loose>('/admin/dawaty/templates', { skipCache: true }).then(r => unwrapData<DawatyTemplate[]>(r) || []),
+    toggleTemplate: (templateId: string, isActive: boolean): Promise<Loose> =>
+      MOCK ? delay({ data: { template_id: templateId, is_active: isActive } }) : httpPost(`/admin/dawaty/templates/${encodeURIComponent(templateId)}/toggle`, { is_active: isActive }),
     invitations: (f?: { status?: string; page?: number; per_page?: number; search?: string }): Promise<Paginated<Invitation>> =>
       MOCK ? mocked(m => m.invitations(f)) : http(`/admin/dawaty/invitations${qs(f as Record<string, unknown>)}`),
     invitation: (id: string): Promise<Invitation | undefined> =>
