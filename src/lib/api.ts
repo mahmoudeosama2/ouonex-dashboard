@@ -293,6 +293,67 @@ export interface DawatyTemplate {
   display_order?: number;
 }
 
+/** C17: offer row as returned by /admin/offers (dates are ISO with the Cairo offset). */
+export type OfferApp = 'digital_menu' | 'dawaty' | 'cv_maker';
+export type OfferTheme = 'default' | 'new_year';
+export type OfferStatus = 'active' | 'scheduled' | 'ended' | 'disabled';
+export interface Offer {
+  id: string;
+  app: OfferApp;
+  plan: string;
+  title_ar: string;
+  title_en: string;
+  subtitle_ar: string | null;
+  subtitle_en: string | null;
+  theme?: OfferTheme;
+  offer_price: number;
+  regular_price: number;
+  savings: number;
+  discount_percent: number;
+  starts_at: string;
+  ends_at: string;
+  is_enabled: boolean;
+  status: OfferStatus;
+  orders_count: number;
+  approved_orders_count: number;
+  revenue: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+export interface OfferPayload {
+  app: OfferApp;
+  plan: string;
+  title_ar: string;
+  title_en: string;
+  subtitle_ar?: string | null;
+  subtitle_en?: string | null;
+  theme?: OfferTheme;
+  offer_price: number;
+  /** Cairo wall time "YYYY-MM-DDTHH:mm" (no offset) or ISO with an offset. */
+  starts_at: string;
+  ends_at: string;
+  is_enabled: boolean;
+  notify?: boolean;
+}
+export interface OfferList extends Paginated<Offer> {
+  regularPrices: Partial<Record<OfferApp, Record<string, number>>>;
+}
+export interface OfferNotification { sent: boolean; status: string; topics: string[] }
+
+function toOffer(row: Loose): Offer {
+  return {
+    ...(row ?? {}),
+    id: String(row?.id ?? ''),
+    offer_price: Number(row?.offer_price ?? 0),
+    regular_price: Number(row?.regular_price ?? 0),
+    savings: Number(row?.savings ?? 0),
+    discount_percent: Number(row?.discount_percent ?? 0),
+    orders_count: Number(row?.orders_count ?? 0),
+    approved_orders_count: Number(row?.approved_orders_count ?? 0),
+    revenue: Number(row?.revenue ?? 0),
+  } as Offer;
+}
+
 export interface AdminSettingsResponse {
   data: Record<string, Loose>;
   effective: Record<string, Loose>;
@@ -660,6 +721,23 @@ export const api = {
       httpPost(`/admin/partners/${id}/settlement`, payload),
     toggleLock: (id: number, locked: boolean, reason?: string): Promise<{ status: string; data: PartnerItem }> =>
       httpPost(`/admin/partners/${id}/toggle-lock`, { locked, reason }),
+  },
+
+  offers: {
+    list: (params?: { app?: string; status?: string; page?: number; per_page?: number }): Promise<OfferList> =>
+      http<Loose>(`/admin/offers${qs(params as Record<string, unknown>)}`, { skipCache: true }).then(r => ({
+        ...toPaginated<Loose>(r, params?.per_page ?? 20),
+        data: (Array.isArray(r?.data) ? r.data : []).map(toOffer),
+        regularPrices: (r?.meta?.regular_prices ?? {}) as OfferList['regularPrices'],
+      })),
+    create: (payload: OfferPayload): Promise<{ data: Offer; notification: OfferNotification | null }> =>
+      httpPost<Loose>('/admin/offers', payload).then(r => ({ data: toOffer(r?.data), notification: r?.notification ?? null })),
+    update: (id: string, payload: Partial<OfferPayload>): Promise<{ data: Offer; notification: OfferNotification | null }> =>
+      httpPut<Loose>(`/admin/offers/${id}`, payload).then(r => ({ data: toOffer(r?.data), notification: r?.notification ?? null })),
+    toggle: (id: string): Promise<Offer> =>
+      httpPost<Loose>(`/admin/offers/${id}/toggle`).then(r => toOffer(r?.data)),
+    remove: (id: string): Promise<void> =>
+      httpDelete<Loose>(`/admin/offers/${id}`).then(() => undefined),
   },
 
   partnerPortal: {

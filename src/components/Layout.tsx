@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import {
   LayoutDashboard, Heart, UtensilsCrossed, Wallet, Sparkles, Users, Settings,
   Menu, X, Bell, Search, ChevronDown, ShieldCheck, Activity, LogOut, Globe2, BarChart3,
-  LifeBuoy, QrCode, FileText, Server, Bug, Handshake, Briefcase, Store,
+  LifeBuoy, QrCode, FileText, Server, Bug, Handshake, Briefcase, Store, Tag,
 } from 'lucide-react';
 import { useRole } from '@/context/RoleContext';
 import { useAuth } from '@/context/AuthContext';
@@ -22,6 +22,7 @@ const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: 'cv_maker', label: 'CV Maker Studio', icon: <FileText className="w-[18px] h-[18px]" /> },
   { key: 'qr_me', label: 'QR Me Barcode', icon: <QrCode className="w-[18px] h-[18px]" /> },
   { key: 'finance', label: 'Finance', icon: <Wallet className="w-[18px] h-[18px]" /> },
+  { key: 'offers', label: 'Offers', icon: <Tag className="w-[18px] h-[18px]" /> },
   { key: 'partners', label: 'Partners', icon: <Handshake className="w-[18px] h-[18px]" /> },
   { key: 'partner_portal', label: 'Partner Portal', icon: <Briefcase className="w-[18px] h-[18px]" /> },
   { key: 'users', label: 'Users', icon: <Users className="w-[18px] h-[18px]" /> },

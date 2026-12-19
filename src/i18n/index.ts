@@ -8,7 +8,8 @@ import { users } from './users';
 import { system } from './system';
 import { partners } from './partners';
 import { localStore } from './localStore';
+import { offers } from './offers';
 
 export type Dict = Record<string, { en: string; ar: string }>;
 
-export const EXTRA_DICTS: Dict[] = [common, menu, dawaty, settings, finance, users, system, partners, localStore];
+export const EXTRA_DICTS: Dict[] = [common, menu, dawaty, settings, finance, users, system, partners, localStore, offers];

@@ -23,6 +23,7 @@ export type PageKey =
   | 'cv_maker'
   | 'qr_me'
   | 'finance'
+  | 'offers'
   | 'partners'
   | 'partner_portal'
   | 'ai_usage'
@@ -40,6 +41,7 @@ export const ALL_PAGES: { key: PageKey; labelEn: string; labelAr: string; app?: 
   { key: 'cv_maker', labelEn: 'CV Maker Studio', labelAr: 'صانع السيرة الذاتية', app: 'cv_maker' },
   { key: 'qr_me', labelEn: 'QR Me Barcode', labelAr: 'كيو آر مي', app: 'qr_me' },
   { key: 'finance', labelEn: 'Finance & Payments', labelAr: 'المالية والمدفوعات' },
+  { key: 'offers', labelEn: 'Offers', labelAr: 'العروض' },
   { key: 'partners', labelEn: 'Partners & Affiliates', labelAr: 'الشركاء والعمولات' },
   { key: 'users', labelEn: 'Users & Clients', labelAr: 'إدارة العملاء والمستخدمين' },
   { key: 'ai_usage', labelEn: 'AI Scans Usage', labelAr: 'استهلاك الذكاء الاصطناعي' },
@@ -59,9 +61,9 @@ export const ALL_APPS = [
 ];
 
 export const PAGE_ACCESS: Record<Role, PageKey[]> = {
-  owner: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
-  super_admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
-  admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
+  owner: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'offers', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
+  super_admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'offers', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
+  admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'offers', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
   employee: ['overview', 'digital_menu', 'users', 'support', 'server_health'],
   sales: ['overview', 'digital_menu', 'users', 'support'],
   finance: ['overview', 'analytics', 'finance'],

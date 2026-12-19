@@ -17,6 +17,7 @@ import { playPendingAlertSound } from '@/lib/audio';
 const Overview = lazy(() => import('@/pages/Overview').then(m => ({ default: m.Overview })));
 const Analytics = lazy(() => import('@/pages/Analytics').then(m => ({ default: m.Analytics })));
 const Finance = lazy(() => import('@/pages/Finance').then(m => ({ default: m.Finance })));
+const Offers = lazy(() => import('@/pages/Offers').then(m => ({ default: m.Offers })));
 const Partners = lazy(() => import('@/pages/Partners').then(m => ({ default: m.Partners })));
 const PartnerPortal = lazy(() => import('@/pages/PartnerPortal').then(m => ({ default: m.PartnerPortal })));
 const Dawaty = lazy(() => import('@/pages/Dawaty').then(m => ({ default: m.Dawaty })));
@@ -51,6 +52,7 @@ const MODULE_METADATA: Record<PageKey, { en: string; ar: string }> = {
   server_health: { en: 'Server Health', ar: 'صحة الخادم' },
   crashlytics: { en: 'Crashlytics Errors', ar: 'سجل الأعطال' },
   finance: { en: 'Finance & Payments', ar: 'المالية والمدفوعات' },
+  offers: { en: 'Offers', ar: 'العروض' },
   partners: { en: 'Partners & Affiliates', ar: 'الشركاء والعمولات' },
   partner_portal: { en: 'Partner Portal', ar: 'بوابة الشريك' },
   dawaty: { en: 'Dawaty Platform', ar: 'منصة دعوتي' },
@@ -72,6 +74,7 @@ function renderPageComponent(p: PageKey, onNavigate: (p: PageKey) => void) {
     case 'server_health': return <ServerHealth />;
     case 'crashlytics': return <CrashlyticsErrors />;
     case 'finance': return <Finance />;
+    case 'offers': return <Offers />;
     case 'partners': return <Partners />;
     case 'partner_portal': return <PartnerPortal />;
     case 'dawaty': return <Dawaty />;
