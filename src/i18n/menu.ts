@@ -60,6 +60,7 @@ export const menu: Dict = {
   'menu.renew_custom_records': { en: 'Custom plans are recorded as plan "custom" with the amount below.', ar: 'الخطط المخصصة تُسجَّل كخطة "custom" بالمبلغ أدناه.' },
   'menu.record_payment': { en: 'Record payment order', ar: 'تسجيل كدفعة مالية في الإيرادات' },
   'menu.amount_required': { en: 'Amount (required)', ar: 'المبلغ (إلزامي)' },
+  'menu.payment_currency': { en: 'Payment currency', ar: 'عملة الدفع' },
   'menu.amount_optional': { en: 'Amount (optional)', ar: 'المبلغ (اختياري)' },
   'menu.joined': { en: 'Joined {date}', ar: 'تاريخ الانضمام {date}' },
   'menu.ai_total_cost': { en: 'Total Cost', ar: 'التكلفة الإجمالية' },

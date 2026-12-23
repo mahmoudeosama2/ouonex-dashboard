@@ -509,6 +509,7 @@ export const api = {
             mode?: 'extend' | 'reset';
             record_payment?: boolean;
             amount?: number;
+            currency?: string;
             note?: string;
           } = 'monthly'
     ): Promise<{ status: string; message: string; data: { restaurant?: Restaurant; subscription?: RestaurantSubscription } }> =>

@@ -63,6 +63,7 @@ export function AppSettingsManager({
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [trPhoneInvalid, setTrPhoneInvalid] = useState(false);
   const [saving, setSaving] = useState(false);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -397,7 +398,9 @@ export function AppSettingsManager({
     applyChanges({ ...withLegacy(minKey, latestVersion), ...withLegacy(forceKey, true) }, true);
   };
 
-  const priceInput = (key: string, fallback: number, labelKey: string) => (
+  const turkeyOn = readBool('menu_tr_enabled', false);
+
+  const priceInput = (key: string, fallback: number, labelKey: string, currencyKey = 'appset.egp') => (
     <div>
       <label htmlFor={`price-${key}`} className="block text-2xs font-semibold uppercase tracking-wider text-ink-300 mb-1.5">
         {t(labelKey)}
@@ -412,7 +415,7 @@ export function AppSettingsManager({
           className="input w-full min-h-[42px] rounded-xl ps-3 pe-12 text-sm font-semibold"
         />
         <span className="absolute top-1/2 -translate-y-1/2 end-3 text-xs font-bold text-ink-400">
-          {t('appset.egp')}
+          {t(currencyKey)}
         </span>
       </div>
     </div>
@@ -637,6 +640,63 @@ export function AppSettingsManager({
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* C18: Turkey — lira prices, subscribing through WhatsApp */}
+        {appId === 'digital_menu' && (
+          <div className={`p-5 rounded-xl border space-y-4 ${turkeyOn ? 'bg-emerald-950/20 border-emerald-500/30' : 'bg-ink-950/60 border-ink-800/80'}`}>
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-xs font-bold text-ink-100 flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-brand-400" />
+                  <span>{t('appset.tr_title')}</span>
+                </h4>
+                <p className="text-2xs text-ink-400 mt-1 max-w-xl">{t('appset.tr_desc')}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleToggle('menu_tr_enabled', !turkeyOn)}
+                aria-pressed={turkeyOn}
+                className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all duration-200 shrink-0 active:scale-95 cursor-pointer ${
+                  turkeyOn
+                    ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/40'
+                    : 'bg-ink-800 hover:bg-ink-700 text-ink-200 border border-ink-700'
+                }`}
+              >
+                {turkeyOn ? <ToggleRight className="w-4 h-4 text-emerald-400 rtl:-scale-x-100" /> : <ToggleLeft className="w-4 h-4 text-ink-400 rtl:-scale-x-100" />}
+                <span>{turkeyOn ? t('appset.on') : t('appset.off')}</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {priceInput('menu_price_monthly_try', 0, 'appset.tr_price_monthly', 'appset.try')}
+              {priceInput('menu_price_yearly_try', 0, 'appset.tr_price_yearly', 'appset.try')}
+            </div>
+            <div className="max-w-xs">
+              <label htmlFor="menu_tr_whatsapp" className="block text-2xs font-semibold text-ink-300 mb-1.5">{t('appset.tr_whatsapp')}</label>
+              {/* Saved on blur: auto-saving a half-typed number would be rejected by the server. */}
+              <input
+                id="menu_tr_whatsapp"
+                type="tel"
+                dir="ltr"
+                defaultValue={`+${readStr('menu_tr_whatsapp', '905537880375')}`}
+                onBlur={e => {
+                  const digits = e.target.value.replace(/\D/g, '').replace(/^00/, '');
+                  const valid = /^[1-9]\d{9,14}$/.test(digits);
+                  setTrPhoneInvalid(!valid);
+                  if (valid && digits !== readStr('menu_tr_whatsapp', '905537880375')) updateField('menu_tr_whatsapp', digits);
+                }}
+                className="input w-full min-h-[42px] rounded-xl px-3 text-sm font-semibold"
+              />
+              {trPhoneInvalid && <p role="alert" className="text-2xs text-rose-300 mt-1">{t('appset.tr_whatsapp_invalid')}</p>}
+            </div>
+            {turkeyOn && !(readNum('menu_price_monthly_try', 0) > 0 && readNum('menu_price_yearly_try', 0) > 0) && (
+              <p className="text-2xs text-amber-300 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>{t('appset.tr_needs_prices')}</span>
+              </p>
+            )}
+            <p className="text-3xs text-ink-500">{t('appset.tr_offer_note')}</p>
           </div>
         )}
 
