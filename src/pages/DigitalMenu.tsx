@@ -790,8 +790,8 @@ function RestaurantDetail({
   const [renewMode, setRenewMode] = useState<'extend' | 'reset'>('extend');
   const [recordPayment, setRecordPayment] = useState<boolean>(true);
   const [renewAmount, setRenewAmount] = useState<string>('');
-  // C18: Turkish owners pay in lira; recording it as EGP would corrupt the revenue totals.
-  const [renewCurrency, setRenewCurrency] = useState<'EGP' | 'TRY'>('EGP');
+  // C18: owners abroad pay in lira or dollars; recording it as EGP would corrupt the revenue totals.
+  const [renewCurrency, setRenewCurrency] = useState<'EGP' | 'TRY' | 'USD'>('EGP');
   const [renewNote, setRenewNote] = useState<string>('');
 
   const handleManageSubscription = async (e?: React.FormEvent) => {
@@ -1174,12 +1174,13 @@ function RestaurantDetail({
                     />
                     <select
                       value={renewCurrency}
-                      onChange={e => setRenewCurrency(e.target.value as 'EGP' | 'TRY')}
+                      onChange={e => setRenewCurrency(e.target.value as 'EGP' | 'TRY' | 'USD')}
                       aria-label={t('menu.payment_currency')}
                       className="px-2 py-1.5 rounded-lg bg-ink-950 border border-ink-700 text-xs text-ink-100"
                     >
                       <option value="EGP">EGP</option>
                       <option value="TRY">TRY</option>
+                      <option value="USD">USD</option>
                     </select>
                   </label>
                 )}
