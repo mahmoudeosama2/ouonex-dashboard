@@ -485,6 +485,20 @@ export function AppSettingsManager({
             <span>{t(`appset.${r.id}_needs_prices`)}</span>
           </p>
         )}
+        {r.id === 'world' && (
+          <label className="flex items-start gap-2 text-xs text-ink-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={readBool('menu_world_local_currency', true)}
+              onChange={e => handleToggle('menu_world_local_currency', e.target.checked)}
+              className="rounded border-ink-600 mt-0.5"
+            />
+            <span>
+              {t('appset.world_local')}
+              <span className="block text-2xs text-ink-400 mt-0.5">{t('appset.world_local_desc')}</span>
+            </span>
+          </label>
+        )}
         <p className="text-3xs text-ink-500">{t(`appset.${r.id}_offer_note`)}</p>
       </div>
     );

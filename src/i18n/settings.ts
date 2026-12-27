@@ -39,6 +39,8 @@ export const settings: Dict = {
   'appset.world_price_yearly': { en: 'Yearly price for other countries (USD)', ar: 'السعر السنوي لباقي الدول (دولار)' },
   'appset.world_whatsapp': { en: 'WhatsApp number for other countries', ar: 'رقم واتساب باقي الدول' },
   'appset.world_needs_prices': { en: 'Set both prices first. Until then other countries keep seeing the Egyptian prices and payment methods.', ar: 'اكتب السعرين الأول. لحد ما تكتبهم باقي الدول هتفضل تشوف أسعار وطرق دفع مصر.' },
+  'appset.world_local': { en: "Show the price in each country's own currency", ar: 'اعرض السعر بعملة كل دولة' },
+  'appset.world_local_desc': { en: 'The dollar price is converted and rounded to an easy number (535 becomes 550). Countries with an unstable currency, such as Lebanon and Syria, keep seeing dollars.', ar: 'سعر الدولار بيتحول لعملة الدولة ويتقرّب لرقم سهل (535 تبقى 550). الدول اللي عملتها مش ثابتة زي لبنان وسوريا بتفضل تشوف الدولار.' },
   'appset.world_offer_note': { en: 'A running offer takes the same percentage off the dollar price.', ar: 'أي عرض شغال بينزل نفس نسبة الخصم من سعر الدولار.' },
   'appset.price_cv_single': { en: 'Single CV Price (cv_price_single)', ar: 'سعر السيرة الذاتية الواحدة (cv_price_single)' },
   'appset.price_cv_subscription': { en: 'Subscription Price (cv_price_subscription)', ar: 'سعر الاشتراك (cv_price_subscription)' },
