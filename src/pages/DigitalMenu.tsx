@@ -614,7 +614,7 @@ function initialEditForm(r: Restaurant): EditForm {
   };
 }
 
-const CURRENCIES = ['EGP', 'SAR', 'AED', 'USD', 'KWD', 'QAR', 'BHD', 'OMR', 'JOD', 'EUR'];
+const CURRENCIES = ['EGP', 'SAR', 'AED', 'KWD', 'QAR', 'BHD', 'OMR', 'JOD', 'IQD', 'LBP', 'ILS', 'SYP', 'YER', 'LYD', 'TND', 'DZD', 'MAD', 'SDG', 'MRU', 'SOS', 'DJF', 'KMF', 'TRY', 'USD', 'CAD', 'GBP', 'EUR', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'RON', 'RSD', 'BAM', 'ALL', 'UAH', 'RUB', 'KZT', 'GEL', 'AZN', 'AMD', 'UZS', 'IRR', 'PKR', 'INR', 'BDT', 'LKR', 'NPR', 'AFN', 'IDR', 'MYR', 'SGD', 'THB', 'VND', 'PHP', 'CNY', 'HKD', 'TWD', 'JPY', 'KRW', 'AUD', 'NZD', 'MXN', 'BRL', 'ARS', 'CLP', 'COP', 'PEN', 'NGN', 'GHS', 'KES', 'TZS', 'UGX', 'ETB', 'ZAR', 'XOF', 'XAF'];
 
 function RestaurantDetail({
   r,

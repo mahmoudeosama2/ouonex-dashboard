@@ -752,7 +752,7 @@ export const api = {
       password: string;
       phone?: string;
       store_name: string;
-      website_language?: 'ar' | 'en' | 'bilingual';
+      website_language?: string;
     }): Promise<{ status: string; data: PartnerCustomer }> =>
       httpPost('/admin/partner/customers', payload),
     activateCustomer: (restaurantId: number, payload: {
