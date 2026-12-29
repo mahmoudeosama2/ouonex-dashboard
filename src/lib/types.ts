@@ -139,6 +139,7 @@ export interface Restaurant {
   status: RestaurantStatus;
   plan: Plan;
   menu_published: boolean;
+  show_floating_whatsapp?: boolean;
   owner: string;
   owner_id: string;
   owner_email?: string;

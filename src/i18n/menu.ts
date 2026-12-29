@@ -29,6 +29,8 @@ export const menu: Dict = {
   'menu.preview_failed': { en: 'Could not create a preview link', ar: 'تعذّر إنشاء رابط المعاينة' },
   'menu.publish_action': { en: 'Publish Menu', ar: 'نشر المنيو' },
   'menu.unpublish_action': { en: 'Unpublish Menu', ar: 'إلغاء نشر المنيو' },
+  'menu.bottom_wa_bar': { en: 'Bottom WhatsApp Order Bar', ar: 'شريط الطلب السفلي على واتساب' },
+  'menu.bottom_wa_bar_hint': { en: 'Displays a full-width bottom bar with order summary, WhatsApp order button, and Home/Categories navigation', ar: 'يُظهر شريطاً ثابتاً أسفل المنيو يعرض ملخص الأصناف وزر «الطلب على واتساب» وتنقل الرئيسية والأقسام' },
   'menu.publish_semantics_hint': { en: 'Only toggles menu visibility. Publishing is refused while access is expired or the trial is pending.', ar: 'يغيّر ظهور المنيو فقط. يُرفض النشر إذا كان الاشتراك منتهياً أو التجربة لم تبدأ.' },
   'menu.publish_separate_hint': { en: 'Menu publication is controlled by the Publish button; it never changes the subscription status.', ar: 'نشر المنيو يتم من زر النشر فقط، ولا يغيّر حالة الاشتراك.' },
   'menu.login_as': { en: 'Login As', ar: 'الدخول كمالك' },

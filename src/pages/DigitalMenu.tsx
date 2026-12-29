@@ -601,7 +601,7 @@ type ImpersonationSession = {
   restaurant?: { store_name?: string };
 };
 
-type EditForm = { store_name: string; slug: string; status: RestaurantStatus; currency: string; delivery_fee: string };
+type EditForm = { store_name: string; slug: string; status: RestaurantStatus; currency: string; delivery_fee: string; show_floating_whatsapp: boolean };
 
 /** DASH-02: the edit form is seeded from the restaurant's real values (never hardcoded defaults). */
 function initialEditForm(r: Restaurant): EditForm {
@@ -611,6 +611,7 @@ function initialEditForm(r: Restaurant): EditForm {
     status: (r.status ?? 'active') as RestaurantStatus,
     currency: r.currency ? String(r.currency).toUpperCase() : '',
     delivery_fee: r.delivery_fee === null || r.delivery_fee === undefined || r.delivery_fee === '' ? '' : String(r.delivery_fee),
+    show_floating_whatsapp: Boolean(r.show_floating_whatsapp),
   };
 }
 
@@ -646,6 +647,23 @@ function RestaurantDetail({
 
   const [formData, setFormData] = useState<EditForm>(() => initialEditForm(r));
   const [saveError, setSaveError] = useState('');
+  const [togglingWaDock, setTogglingWaDock] = useState(false);
+
+  const handleQuickToggleWaDock = async (checked: boolean) => {
+    if (!r.id || togglingWaDock) return;
+    setTogglingWaDock(true);
+    try {
+      const res = await api.digitalMenu.update(r.id, { show_floating_whatsapp: checked });
+      const server = (res?.data ?? {}) as unknown as Record<string, unknown>;
+      onUpdated({ show_floating_whatsapp: checked, ...publishPatch(server) });
+      setFormData((prev) => ({ ...prev, show_floating_whatsapp: checked }));
+      toast.success(t('menu.updated_ok'));
+    } catch (err) {
+      toast.error(t('menu.update_failed'), errorMessage(err, ''));
+    } finally {
+      setTogglingWaDock(false);
+    }
+  };
 
   const [ownerFormData, setOwnerFormData] = useState({
     name: r.owner ?? '',
@@ -679,6 +697,9 @@ function RestaurantDetail({
     if (formData.slug.trim() !== initial.slug) payload.slug = formData.slug.trim();
     if (formData.status !== initial.status) payload.status = formData.status;
     if (formData.currency && formData.currency !== initial.currency) payload.currency = formData.currency;
+    if (formData.show_floating_whatsapp !== initial.show_floating_whatsapp) {
+      payload.show_floating_whatsapp = formData.show_floating_whatsapp;
+    }
     if (formData.delivery_fee !== initial.delivery_fee && formData.delivery_fee.trim() !== '') {
       const fee = Number(formData.delivery_fee);
       if (!Number.isFinite(fee) || fee < 0) {
@@ -704,6 +725,7 @@ function RestaurantDetail({
         ...(payload.status !== undefined ? { status: payload.status as RestaurantStatus } : {}),
         ...(payload.currency !== undefined ? { currency: String(payload.currency) } : {}),
         ...(payload.delivery_fee !== undefined ? { delivery_fee: Number(payload.delivery_fee) } : {}),
+        ...(payload.show_floating_whatsapp !== undefined ? { show_floating_whatsapp: Boolean(payload.show_floating_whatsapp) } : {}),
         ...publishPatch(server),
       });
       setSuccessMsg(t('menu.updated_ok'));
@@ -966,6 +988,25 @@ function RestaurantDetail({
             {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
             <span>{r.menu_published ? t('menu.unpublish_action') : t('menu.publish_action')}</span>
           </button>
+
+          <label
+            title={t('menu.bottom_wa_bar_hint')}
+            className={`flex items-center gap-2 px-3.5 min-h-[40px] rounded-xl text-xs font-bold border transition-all duration-200 cursor-pointer select-none ${
+              r.show_floating_whatsapp
+                ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-600/30'
+                : 'bg-ink-850 text-ink-300 border-ink-700/60 hover:bg-ink-800'
+            } ${togglingWaDock ? 'opacity-50 pointer-events-none' : ''}`}
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(r.show_floating_whatsapp)}
+              disabled={togglingWaDock}
+              onChange={(e) => void handleQuickToggleWaDock(e.target.checked)}
+              className="h-4 w-4 rounded border-ink-600 accent-emerald-500 cursor-pointer"
+            />
+            <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{t('menu.bottom_wa_bar')}</span>
+          </label>
         </div>
 
         <div className="flex items-center gap-2">
@@ -1337,6 +1378,22 @@ function RestaurantDetail({
               />
             </div>
           </div>
+          <label className="flex items-start gap-3 p-3.5 rounded-xl bg-ink-900/80 border border-ink-800 cursor-pointer hover:border-emerald-500/40 transition-colors">
+            <input
+              type="checkbox"
+              checked={formData.show_floating_whatsapp}
+              onChange={(e) => setFormData({ ...formData, show_floating_whatsapp: e.target.checked })}
+              className="mt-0.5 h-4 w-4 rounded border-ink-600 accent-emerald-500 cursor-pointer"
+            />
+            <div className="text-xs">
+              <div className="font-bold text-ink-100 flex items-center gap-1.5">
+                <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{t('menu.bottom_wa_bar')}</span>
+              </div>
+              <p className="text-2xs text-ink-400 mt-0.5">{t('menu.bottom_wa_bar_hint')}</p>
+            </div>
+          </label>
+
           <p className="text-3xs text-ink-500">{t('menu.publish_separate_hint')}</p>
 
           <div className="pt-2 flex justify-end gap-2.5">
