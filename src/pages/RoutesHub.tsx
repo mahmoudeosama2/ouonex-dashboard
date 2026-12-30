@@ -77,7 +77,7 @@ const ROUTE_GROUPS: AppRouteGroup[] = [
         labelEn: 'Restaurant Owner Signup (Get Started)',
         descAr: 'رابط التسجيل المباشر لإنشاء منيو جديد بفترة تجريبية 14 يوم',
         descEn: 'Direct signup page to create a new restaurant menu with 14-day trial',
-        url: 'https://digitalmenu.ouonex.com/signup',
+        url: 'https://ouonex.com/digitalmenu/signup',
         tag: 'get_started',
         supportsRef: true,
       },
@@ -87,7 +87,7 @@ const ROUTE_GROUPS: AppRouteGroup[] = [
         labelEn: 'Restaurant Owner Web Login',
         descAr: 'إدارة المنيو والأقسام والطلبات من الويب مباشرة',
         descEn: 'Manage menu items, categories and settings from the web',
-        url: 'https://digitalmenu.ouonex.com/login',
+        url: 'https://ouonex.com/digitalmenu/login',
         tag: 'portal',
       },
       {
