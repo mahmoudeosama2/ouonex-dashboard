@@ -607,6 +607,15 @@ export const api = {
       httpPost(`/admin/staff-billing/${id}/settle`, data),
   },
 
+  crashlytics: {
+    overview: (): Promise<Loose> => http('/admin/crashlytics/overview', { skipCache: true }),
+    issues: (f?: { app_id?: string; platform?: string; severity?: string; status?: string; search?: string; page?: number; per_page?: number }): Promise<Loose> =>
+      http(`/admin/crashlytics/issues${qs(f as Record<string, unknown>)}`, { skipCache: true }),
+    updateStatus: (id: string, status: 'open' | 'investigating' | 'resolved' | 'ignored'): Promise<Loose> =>
+      request('PATCH', `/admin/crashlytics/issues/${id}`, { status }),
+    delete: (id: string): Promise<Loose> => httpDelete(`/admin/crashlytics/issues/${id}`),
+  },
+
   settings: {
     /**
      * C11: GET /admin/settings -> {data, effective}. `data` is the stored values (the only
