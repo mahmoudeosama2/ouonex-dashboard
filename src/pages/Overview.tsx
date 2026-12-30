@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Users, UserCheck, Wallet, Clock, Heart, UtensilsCrossed, TrendingUp,
   ArrowUpRight, Sparkles, CheckCircle2, XCircle, UserPlus, FileText,
-  Activity, Smartphone, RefreshCw, ChevronRight, Zap
+  Activity, Smartphone, RefreshCw, ChevronRight, Zap, Copy, Check, QrCode
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import type { OverviewKPIs, RevenuePoint, UserGrowthPoint, ProductComparison, ActivityItem, HealthIndicator } from '@/lib/types';
@@ -15,6 +15,7 @@ import { ProductBadge } from '@/components/Badge';
 import { money, compactMoney, num, compactNum, timeAgo, formatHealthName } from '@/lib/format';
 import type { PageKey } from '@/lib/rbac';
 import { useLocale } from '@/context/LocaleContext';
+import { useRole } from '@/context/RoleContext';
 import { RecentActivityModal } from '@/components/RecentActivityModal';
 
 /** Normalises list-shaped stats responses ([...] or {data: [...]}) and coerces numbers. */
@@ -59,6 +60,9 @@ const ACTIVITY_ICON: Record<string, React.ReactNode> = {
 
 export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
   const { t, locale } = useLocale();
+  const { can, isOwner, referralCode } = useRole();
+  const canViewHealth = can('server_health');
+  const [copiedCode, setCopiedCode] = useState(false);
   const [kpis, setKpis] = useState<OverviewKPIs | null>(null);
   const [revenue, setRevenue] = useState<{ date: string; value: number }[]>([]);
   const [currency, setCurrency] = useState('EGP');
@@ -79,8 +83,9 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
   const [healthAgo, setHealthAgo] = useState(0);
   const [activityModalOpen, setActivityModalOpen] = useState(false);
 
-  // Live Health auto-refresh every 30 seconds
+  // Live Health auto-refresh every 30 seconds (only when user has server_health permission)
   useEffect(() => {
+    if (!canViewHealth) return;
     let cancelled = false;
     const fetchHealth = async () => {
       try {
@@ -98,7 +103,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
     fetchHealth();
     const interval = setInterval(fetchHealth, 30_000);
     return () => { cancelled = true; clearInterval(interval); };
-  }, []);
+  }, [canViewHealth]);
 
   // Tick "X seconds ago" label every second
   useEffect(() => {
@@ -201,6 +206,44 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
           </div>
         }
       />
+
+      {/* Employee Tracking / Referral Code Banner (for non-owner staff) */}
+      {!isOwner && referralCode && (
+        <div className="mb-6 p-4 rounded-2xl bg-gradient-to-r from-brand-500/10 via-ink-900/90 to-accent-500/10 border border-brand-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-brand-500/15 border border-brand-500/30 flex items-center justify-center shrink-0">
+              <QrCode className="w-5 h-5 text-brand-400" />
+            </div>
+            <div>
+              <p className="text-xs font-bold text-ink-100">
+                {locale === 'ar' ? 'كود الموظف الخاص بك (لإسناد العملاء الجدد)' : 'Your Staff Referral Code'}
+              </p>
+              <p className="text-2xs text-ink-400 mt-0.5">
+                {locale === 'ar'
+                  ? 'أدخل هذا الكود عند إنشاء أي حساب جديد لعميل في التطبيقات ليظهر تلقائياً ضمن عملائك ومدفوعاتك.'
+                  : 'Use this code when registering new clients so they are automatically assigned to your account.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="px-3.5 py-2 rounded-xl bg-ink-950/90 border border-ink-700 font-mono text-sm font-bold text-brand-300 tracking-wider select-all">
+              {referralCode}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(referralCode);
+                setCopiedCode(true);
+                setTimeout(() => setCopiedCode(false), 2000);
+              }}
+              className="btn-primary min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5"
+            >
+              {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              <span>{copiedCode ? (locale === 'ar' ? 'تم النسخ' : 'Copied') : (locale === 'ar' ? 'نسخ الكود' : 'Copy Code')}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── CHUNK 1: Core Financial Traction & User Health (Pillar 4: Chunking ≤ 4 chunks) ── */}
       <div className="mb-6">
@@ -518,6 +561,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
       </div>
 
       {/* ── CHUNK 3: Real-Time Infrastructure Health & Server Pulse ── */}
+      {canViewHealth && (
       <div className="card p-6 rounded-2xl relative">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
@@ -606,6 +650,7 @@ export function Overview({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
           })}
         </div>
       </div>
+      )}
 
       {/* Activity Full Modal with Spring Transition */}
       <RecentActivityModal

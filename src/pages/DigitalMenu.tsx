@@ -44,19 +44,23 @@ type SubTab = 'restaurants' | 'users' | 'ai' | 'orders' | 'settings';
 
 export function DigitalMenu() {
   const { t } = useLocale();
+  const { can } = useRole();
+  const canViewAi = can('ai_usage');
+  const canViewAppSettings = can('app_settings') || can('settings');
   const [tab, setTab] = useState<SubTab>('restaurants');
+  const visibleTabs = ([
+    { key: 'restaurants' as const, label: t('menu.tab_restaurants'), icon: <Store className="w-4 h-4" /> },
+    { key: 'users' as const, label: t('menu.tab_users'), icon: <Users className="w-4 h-4" /> },
+    ...(canViewAi ? [{ key: 'ai' as const, label: t('menu.tab_ai'), icon: <Sparkles className="w-4 h-4" /> }] : []),
+    { key: 'orders' as const, label: t('menu.tab_orders'), icon: <ShoppingBag className="w-4 h-4" /> },
+    ...(canViewAppSettings ? [{ key: 'settings' as const, label: t('menu.tab_settings'), icon: <Settings className="w-4 h-4" /> }] : []),
+  ]);
   return (
     <div>
       <PageHeader title={t('menu.title')} description={t('menu.description')} icon={<UtensilsCrossed className="w-5 h-5" />} />
       {/* SubTab Segmented Control with Motion UI & Tactile Feedback */}
       <div className="flex items-center gap-1.5 p-1.5 mb-6 rounded-2xl bg-ink-900/80 border border-ink-800/80 backdrop-blur-md shadow-inner overflow-x-auto scrollbar-none">
-        {([
-          { key: 'restaurants', label: t('menu.tab_restaurants'), icon: <Store className="w-4 h-4" /> },
-          { key: 'users', label: t('menu.tab_users'), icon: <Users className="w-4 h-4" /> },
-          { key: 'ai', label: t('menu.tab_ai'), icon: <Sparkles className="w-4 h-4" /> },
-          { key: 'orders', label: t('menu.tab_orders'), icon: <ShoppingBag className="w-4 h-4" /> },
-          { key: 'settings', label: t('menu.tab_settings'), icon: <Settings className="w-4 h-4" /> },
-        ] as const).map(tItem => {
+        {visibleTabs.map(tItem => {
           const isActive = tab === tItem.key;
           return (
             <button
@@ -78,9 +82,9 @@ export function DigitalMenu() {
       </div>
       {tab === 'restaurants' && <RestaurantsTab />}
       {tab === 'users' && <AppUsersManager product="digital_menu" productNameAr="المنيو الرقمي" productNameEn="Digital Menu" icon={<UtensilsCrossed className="w-4 h-4 text-amber-400" />} />}
-      {tab === 'ai' && <AITab />}
+      {tab === 'ai' && canViewAi && <AITab />}
       {tab === 'orders' && <OrdersTab />}
-      {tab === 'settings' && (
+      {tab === 'settings' && canViewAppSettings && (
         <AppSettingsManager
           appId="digital_menu"
           appNameAr="المنيو الرقمي والمطاعم"
@@ -95,7 +99,8 @@ export function DigitalMenu() {
 
 function RestaurantsTab() {
   const { t } = useLocale();
-  const { isOwner } = useRole();
+  const { isOwner, can } = useRole();
+  const canViewAi = can('ai_usage');
   const toast = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const [rows, setRows] = useState<Restaurant[]>([]);
@@ -187,7 +192,7 @@ function RestaurantsTab() {
     const [allRes, activeRes, aiRes, usersRes] = await Promise.allSettled([
       api.digitalMenu.restaurants({ page: 1, per_page: 1 }),
       api.digitalMenu.restaurants({ status: 'active', page: 1, per_page: 1 }),
-      api.ai.summary(),
+      canViewAi ? api.ai.summary() : Promise.resolve({ totalScans: 0, totalCost: 0 }),
       api.users.search('', 1, 'digital_menu', undefined, 1),
     ]);
     setKpis({
@@ -197,9 +202,9 @@ function RestaurantsTab() {
       aiCost: aiRes.status === 'fulfilled' ? Number(aiRes.value?.totalCost ?? 0) : 0,
     });
     if (usersRes.status === 'fulfilled') setUsersCount(usersRes.value.meta.total);
-    const failed = [allRes, activeRes, aiRes, usersRes].find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+    const failed = [allRes, activeRes, ...(canViewAi ? [aiRes] : []), usersRes].find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
     if (failed) toast.error(t('menu.kpi_load_failed'), errorMessage(failed.reason, ''));
-  }, [toast, t]);
+  }, [toast, t, canViewAi]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadKpis(); }, [loadKpis]);
@@ -475,20 +480,24 @@ function RestaurantsTab() {
       )
     }] : []),
     { key: 'orders', header: t('menu.th_orders'), sortValue: r => r.orders_count, align: 'center', render: r => <span className="tabular-nums text-ink-200">{num(r.orders_count)}</span> },
-    { key: 'ai', header: t('menu.kpi_ai_scans'), sortValue: r => r.ai_scans_count, align: 'center', render: r => <span className="tabular-nums text-ink-200">{num(r.ai_scans_count)}</span> },
+    ...(canViewAi ? [{ key: 'ai', header: t('menu.kpi_ai_scans'), sortValue: (r: Restaurant) => r.ai_scans_count, align: 'center' as const, render: (r: Restaurant) => <span className="tabular-nums text-ink-200">{num(r.ai_scans_count)}</span> }] : []),
     { key: 'created', header: t('menu.th_created'), sortValue: r => r.created_at, align: 'center', render: r => <span className="text-xs text-ink-400">{date(r.created_at)}</span> },
   ];
 
   return (
     <>
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
-        {!kpis ? Array.from({ length: 5 }).map((_, i) => <CardSkeleton key={i} />) : (
+      <div className={`grid grid-cols-2 ${canViewAi ? 'lg:grid-cols-5' : 'lg:grid-cols-3'} gap-4 mb-6`}>
+        {!kpis ? Array.from({ length: canViewAi ? 5 : 3 }).map((_, i) => <CardSkeleton key={i} />) : (
           <>
             <KPICard label={t('menu.x_total_users')} value={usersCount} format="num" icon={<Users className="w-4 h-4" />} />
             <KPICard label={t('menu.kpi_total_restaurants')} value={kpis.total} format="num" icon={<Store className="w-4 h-4" />} />
             <KPICard label={t('menu.kpi_active_menus')} value={kpis.active} format="num" icon={<UtensilsCrossed className="w-4 h-4" />} accent="success" />
-            <KPICard label={t('menu.kpi_ai_scans')} value={kpis.aiScans} format="compactNum" icon={<Sparkles className="w-4 h-4" />} />
-            <KPICard label={`${t('menu.kpi_ai_cost')} (USD)`} value={kpis.aiCost} display={usd(kpis.aiCost)} icon={<AlertCircle className="w-4 h-4" />} accent="warning" />
+            {canViewAi && (
+              <>
+                <KPICard label={t('menu.kpi_ai_scans')} value={kpis.aiScans} format="compactNum" icon={<Sparkles className="w-4 h-4" />} />
+                <KPICard label={`${t('menu.kpi_ai_cost')} (USD)`} value={kpis.aiCost} display={usd(kpis.aiCost)} icon={<AlertCircle className="w-4 h-4" />} accent="warning" />
+              </>
+            )}
           </>
         )}
       </div>

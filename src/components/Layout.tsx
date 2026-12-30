@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import {
   LayoutDashboard, Heart, UtensilsCrossed, Wallet, Sparkles, Users, Settings,
   Menu, X, Bell, Search, ChevronDown, ShieldCheck, Activity, LogOut, Globe2, BarChart3,
-  LifeBuoy, QrCode, FileText, Server, Bug, Handshake, Briefcase, Store, Tag,
+  LifeBuoy, QrCode, FileText, Server, Bug, Handshake, Briefcase, Store, Tag, Link2,
 } from 'lucide-react';
 import { useRole } from '@/context/RoleContext';
 import { useAuth } from '@/context/AuthContext';
@@ -30,6 +30,7 @@ const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: 'crashlytics', label: 'Crashlytics', icon: <Bug className="w-[18px] h-[18px]" /> },
   { key: 'server_health', label: 'Server Health', icon: <Server className="w-[18px] h-[18px]" /> },
   { key: 'support', label: 'Support & Requests', icon: <LifeBuoy className="w-[18px] h-[18px]" /> },
+  { key: 'routes_hub', label: 'Links & Routes', icon: <Link2 className="w-[18px] h-[18px]" /> },
   { key: 'website', label: 'Website CMS', icon: <Globe2 className="w-[18px] h-[18px]" /> },
   { key: 'settings', label: 'Settings', icon: <Settings className="w-[18px] h-[18px]" /> },
 ];

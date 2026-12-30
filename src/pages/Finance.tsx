@@ -62,7 +62,8 @@ function backendTotals(r: unknown): Record<string, number> | null {
 }
 
 export function Finance() {
-  const { canApprove, actorName } = useRole();
+  const { canApprove, actorName, isOwner, assignedApps } = useRole();
+  const canApp = (app: string) => isOwner || assignedApps.includes(app);
   const { t } = useLocale();
   const toast = useToast();
   const { confirm: askConfirm, confirmDialog } = useConfirm();
@@ -167,12 +168,12 @@ export function Finance() {
         chartCurrency,
         revenueHistory,
         productRevenue: [
-          { label: 'Dawaty', value: prodMap.dawaty, color: CHART_COLORS.pink },
-          { label: 'Digital Menu', value: prodMap.digital_menu, color: CHART_COLORS.brand },
-          { label: 'CV Maker', value: prodMap.cv_maker, color: CHART_COLORS.accent },
-          { label: 'QR Me', value: prodMap.qr_me, color: CHART_COLORS.warning },
-          { label: 'Local Store', value: prodMap.local_store, color: CHART_COLORS.success },
-        ],
+          { key: 'dawaty', label: 'Dawaty', value: prodMap.dawaty, color: CHART_COLORS.pink },
+          { key: 'digital_menu', label: 'Digital Menu', value: prodMap.digital_menu, color: CHART_COLORS.brand },
+          { key: 'cv_maker', label: 'CV Maker', value: prodMap.cv_maker, color: CHART_COLORS.accent },
+          { key: 'qr_me', label: 'QR Me', value: prodMap.qr_me, color: CHART_COLORS.warning },
+          { key: 'local_store', label: 'Local Store', value: prodMap.local_store, color: CHART_COLORS.success },
+        ].filter(item => isOwner || assignedApps.includes(item.key)),
       });
     } catch (err) {
       toast.error(t('fin.stats_failed'), errorMessage(err, t('common.load_failed')));
@@ -237,11 +238,13 @@ export function Finance() {
       type: 'select' as const, label: t('finance.filter_product'), value: productFilter,
       options: [
         { label: t('finance.filter_all'), value: 'all' },
-        { label: 'CV Maker', value: 'cv_maker' },
-        { label: 'Dawaty', value: 'dawaty' },
-        { label: 'Digital Menu', value: 'digital_menu' },
-        { label: 'QR Me', value: 'qr_me' },
-        { label: 'Local Store', value: 'local_store' },
+        ...([
+          { label: 'CV Maker', value: 'cv_maker' },
+          { label: 'Dawaty', value: 'dawaty' },
+          { label: 'Digital Menu', value: 'digital_menu' },
+          { label: 'QR Me', value: 'qr_me' },
+          { label: 'Local Store', value: 'local_store' },
+        ].filter(o => canApp(o.value))),
       ],
       onChange: (v: string) => { setProductFilter(v); setPage(1); },
     },

@@ -14,6 +14,7 @@ import { PageHeader } from '@/components/Layout';
 import { money, date, timeAgo } from '@/lib/format';
 import { exportToCsv } from '@/lib/exportCsv';
 import { useLocale } from '@/context/LocaleContext';
+import { useRole } from '@/context/RoleContext';
 import { useToast } from '@/context/ToastContext';
 import { useConfirm } from '@/components/ConfirmActionModal';
 
@@ -36,6 +37,13 @@ interface ImpersonationData {
 
 export function UsersPage() {
   const { t } = useLocale();
+  const { isOwner, assignedApps } = useRole();
+  const allowedProductTabs = ([
+    { key: 'dawaty' as Product, label: t('nav.dawaty') },
+    { key: 'digital_menu' as Product, label: t('nav.digital_menu') },
+    { key: 'cv_maker' as Product, label: t('nav.cv_maker') },
+    { key: 'qr_me' as Product, label: t('nav.qr_me') },
+  ]).filter(tab => isOwner || assignedApps.includes(tab.key));
   const toast = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const [query, setQuery] = useState('');
@@ -229,11 +237,8 @@ export function UsersPage() {
       {/* Product Filter Tabs (Tactile Segmented Control) */}
       <div className="flex items-center gap-1.5 p-1.5 mb-6 rounded-2xl bg-ink-900/80 border border-ink-800/80 backdrop-blur-md shadow-inner overflow-x-auto scrollbar-none">
         {([
-          { key: 'all', label: t('common.all') },
-          { key: 'dawaty', label: t('nav.dawaty') },
-          { key: 'digital_menu', label: t('nav.digital_menu') },
-          { key: 'cv_maker', label: t('nav.cv_maker') },
-          { key: 'qr_me', label: t('nav.qr_me') },
+          { key: 'all' as ProductTab, label: t('common.all') },
+          ...allowedProductTabs,
         ] as { key: ProductTab; label: string }[]).map(tab => {
           const isActive = selectedProduct === tab.key;
           return (
@@ -396,14 +401,13 @@ export function UsersPage() {
                 <div>
                   <label className="block text-2xs font-semibold text-ink-300 uppercase tracking-wider mb-1.5">{t('users.target_app')}</label>
                   <select
-                    value={addForm.product}
+                    value={allowedProductTabs.some(p => p.key === addForm.product) ? addForm.product : (allowedProductTabs[0]?.key ?? 'digital_menu')}
                     onChange={e => setAddForm({ ...addForm, product: e.target.value as Product })}
                     className="input w-full text-xs bg-ink-950 min-h-[42px] rounded-xl"
                   >
-                    <option value="dawaty">{t('nav.dawaty')}</option>
-                    <option value="digital_menu">{t('nav.digital_menu')}</option>
-                    <option value="cv_maker">{t('nav.cv_maker')}</option>
-                    <option value="qr_me">{t('nav.qr_me')}</option>
+                    {allowedProductTabs.map(p => (
+                      <option key={p.key} value={p.key}>{p.label}</option>
+                    ))}
                   </select>
                 </div>
 

@@ -14,6 +14,7 @@ interface RoleCtx {
   isOwner: boolean;
   assignedApps: string[];
   permissions: PageKey[];
+  referralCode: string | null;
 }
 
 const Ctx = createContext<RoleCtx | null>(null);
@@ -42,6 +43,7 @@ export function RoleProvider({ children, initialRole }: { children: ReactNode; i
     isOwner,
     assignedApps,
     permissions: customPermissions ?? [],
+    referralCode: admin?.referral_code ?? null,
   };
   return <Ctx.Provider value={v}>{children}</Ctx.Provider>;
 }

@@ -8,6 +8,7 @@ import { KPICard } from '@/components/KPICard';
 import { ErrorState, EmptyState } from '@/components/EmptyState';
 import { date, timeAgo } from '@/lib/format';
 import { useLocale } from '@/context/LocaleContext';
+import { useRole } from '@/context/RoleContext';
 import { useConfirm } from '@/components/ConfirmActionModal';
 import { useToast } from '@/context/ToastContext';
 
@@ -76,6 +77,14 @@ interface DeletionRequest {
 
 export function SupportPage() {
   const { t } = useLocale();
+  const { isOwner, assignedApps } = useRole();
+  const allowedAppOptions = ([
+    { value: 'dawaty', label: t('nav.dawaty') },
+    { value: 'digital_menu', label: t('nav.digital_menu') },
+    { value: 'cv_maker', label: t('nav.cv_maker') },
+    { value: 'qr_me', label: t('nav.qr_me') },
+    { value: 'local_store', label: t('nav.local_store') },
+  ]).filter(opt => isOwner || assignedApps.includes(opt.value));
   const toast = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const [activeTab, setActiveTab] = useState<'tickets' | 'deletions'>('tickets');
@@ -313,10 +322,9 @@ export function SupportPage() {
                 className="input py-1.5 px-3 bg-ink-950 text-xs rounded-xl border-ink-750 cursor-pointer"
               >
                 <option value="all">{t('common.all')}</option>
-                <option value="dawaty">{t('nav.dawaty')}</option>
-                <option value="digital_menu">{t('nav.digital_menu')}</option>
-                <option value="cv_maker">{t('nav.cv_maker')}</option>
-                <option value="qr_me">{t('nav.qr_me')}</option>
+                {allowedAppOptions.map(opt => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
               </select>
 
               <span className="text-ink-400 font-semibold ms-2">{t('common.status')}:</span>
@@ -551,10 +559,9 @@ export function SupportPage() {
                 className="input py-1 px-2.5 bg-ink-950 text-xs"
               >
                 <option value="all">{t('common.all')}</option>
-                <option value="dawaty">{t('nav.dawaty')}</option>
-                <option value="digital_menu">{t('nav.digital_menu')}</option>
-                <option value="cv_maker">{t('nav.cv_maker')}</option>
-                <option value="qr_me">{t('nav.qr_me')}</option>
+                {allowedAppOptions.map(opt => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
               </select>
 
               <span className="text-ink-400 font-medium ms-2">{t('common.status')}:</span>

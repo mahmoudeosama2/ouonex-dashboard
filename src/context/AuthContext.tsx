@@ -74,6 +74,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('ouonex:unauthorized', handleUnauthorized);
   }, [clearLocal]);
 
+  // Refresh admin profile (permissions, assigned_apps, referral_code) on session boot
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    api.auth.me()
+      .then((res) => {
+        const fresh = res?.data?.admin;
+        if (!active || !fresh) return;
+        localStorage.setItem(ADMIN_USER_KEY, JSON.stringify(fresh));
+        localStorage.setItem(ROLE_KEY, fresh.role);
+        setAdmin(fresh);
+        setRole(fresh.role);
+      })
+      .catch(() => {
+        // Ignore transient network errors; 401 is handled by ouonex:unauthorized
+      });
+    return () => { active = false; };
+  }, [token]);
+
   const v: AuthCtx = { token, role, admin, login, logout, isAuthenticated: !!token };
   return <Ctx.Provider value={v}>{children}</Ctx.Provider>;
 }

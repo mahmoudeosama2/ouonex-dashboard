@@ -387,6 +387,19 @@ function TeamTab({ canManage }: { canManage: boolean }) {
                             <span>{m.phone}</span>
                           </p>
                         )}
+                        {!isOwner && m.referral_code && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(m.referral_code!);
+                              toast.success(locale === 'ar' ? 'تم نسخ كود الموظف' : 'Code copied', m.referral_code!);
+                            }}
+                            className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-brand-500/10 border border-brand-500/30 text-3xs font-mono font-bold text-brand-300 hover:bg-brand-500/20 transition-colors cursor-pointer"
+                            title={locale === 'ar' ? 'اضغط لنسخ كود الموظف' : 'Click to copy staff code'}
+                          >
+                            <span>{m.referral_code}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 

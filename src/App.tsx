@@ -28,6 +28,7 @@ const QrMe = lazy(() => import('@/pages/QrMe').then(m => ({ default: m.QrMe })))
 const AIUsage = lazy(() => import('@/pages/AIUsage').then(m => ({ default: m.AIUsage })));
 const UsersPage = lazy(() => import('@/pages/Users').then(m => ({ default: m.UsersPage })));
 const SupportPage = lazy(() => import('@/pages/Support').then(m => ({ default: m.SupportPage })));
+const RoutesHub = lazy(() => import('@/pages/RoutesHub').then(m => ({ default: m.RoutesHub })));
 const Settings = lazy(() => import('@/pages/Settings').then(m => ({ default: m.Settings })));
 const WebsiteCMS = lazy(() => import('@/pages/WebsiteCMS').then(m => ({ default: m.WebsiteCMS })));
 const ServerHealth = lazy(() => import('@/pages/ServerHealth').then(m => ({ default: m.ServerHealth })));
@@ -61,8 +62,10 @@ const MODULE_METADATA: Record<PageKey, { en: string; ar: string }> = {
   cv_maker: { en: 'CV Maker', ar: 'صانع السيرة الذاتية' },
   qr_me: { en: 'QR Me Platform', ar: 'منصة QR Me' },
   ai_usage: { en: 'AI Usage & Scans', ar: 'استهلاك الذكاء الاصطناعي' },
+  app_settings: { en: 'App Settings', ar: 'إعدادات التطبيقات' },
   users: { en: 'Users Management', ar: 'إدارة المستخدمين' },
   support: { en: 'Support & Tickets', ar: 'الدعم الفني والشكاوى' },
+  routes_hub: { en: 'Links & Routes Hub', ar: 'دليل الروابط والمسارات' },
   settings: { en: 'System Settings', ar: 'إعدادات النظام والأسعار' },
   website: { en: 'Website CMS', ar: 'محتوى الموقع' },
 };
@@ -85,6 +88,7 @@ function renderPageComponent(p: PageKey, onNavigate: (p: PageKey) => void) {
     case 'ai_usage': return <AIUsage />;
     case 'users': return <UsersPage />;
     case 'support': return <SupportPage />;
+    case 'routes_hub': return <RoutesHub />;
     case 'settings': return <Settings onNavigate={onNavigate} />;
     case 'website': return <WebsiteCMS />;
     default: return <Overview onNavigate={onNavigate} />;
@@ -139,7 +143,7 @@ function Dashboard() {
   }, [role, page]);
 
   const handleNavigate = useCallback((p: PageKey) => {
-    if (canAccess(role, p)) {
+    if (can(p)) {
       setVisitedPages(prev => {
         if (prev.has(p)) return prev;
         const next = new Set(prev);
@@ -148,21 +152,21 @@ function Dashboard() {
       });
       setPage(p);
     }
-  }, [role]);
+  }, [can]);
 
   // Keep visitedPages in sync with current role permissions
   useEffect(() => {
     setVisitedPages(prev => {
       const next = new Set<PageKey>();
       for (const p of prev) {
-        if (canAccess(role, p)) next.add(p);
+        if (can(p)) next.add(p);
       }
-      if (!next.has(page) && canAccess(role, page)) {
+      if (!next.has(page) && can(page)) {
         next.add(page);
       }
       return next;
     });
-  }, [role, page]);
+  }, [can, page]);
 
   return (
     <Layout current={page} onNavigate={handleNavigate} pendingCount={pendingCount} supportCount={supportCount}>

@@ -9,6 +9,7 @@ import { AppUsersManager } from '@/components/AppUsersManager';
 import { AppSettingsManager } from '@/components/AppSettingsManager';
 import { useToast } from '@/context/ToastContext';
 import { useLocale } from '@/context/LocaleContext';
+import { useRole } from '@/context/RoleContext';
 import { api, errorMessage } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 
@@ -40,6 +41,8 @@ const QR_PER_PAGE = 20;
 export function QrMe() {
   const toast = useToast();
   const { t, locale } = useLocale();
+  const { can } = useRole();
+  const canViewAppSettings = can('app_settings') || can('settings');
   
   // Real data state
   const [stats, setStats] = useState<QrStats>({
@@ -139,11 +142,11 @@ export function QrMe() {
       {/* ── Navigation SubTabs (Tactile Segmented Control) ── */}
       <div className="flex items-center gap-1.5 p-1.5 mb-6 rounded-2xl bg-ink-900/80 border border-ink-800/80 backdrop-blur-md shadow-inner overflow-x-auto scrollbar-none">
         {([
-          { key: 'stats', label: t('qr.tab_stats'), icon: <BarChart2 className="w-4 h-4" /> },
-          { key: 'users', label: t('qr.tab_users'), icon: <Users className="w-4 h-4" /> },
-          { key: 'settings', label: t('sys.qr.app_settings'), icon: <Settings className="w-4 h-4" /> },
-          { key: 'recent', label: t('qr.tab_recent'), icon: <Layers className="w-4 h-4" /> },
-        ] as const).map(tTab => {
+          { key: 'stats' as const, label: t('qr.tab_stats'), icon: <BarChart2 className="w-4 h-4" /> },
+          { key: 'users' as const, label: t('qr.tab_users'), icon: <Users className="w-4 h-4" /> },
+          ...(canViewAppSettings ? [{ key: 'settings' as const, label: t('sys.qr.app_settings'), icon: <Settings className="w-4 h-4" /> }] : []),
+          { key: 'recent' as const, label: t('qr.tab_recent'), icon: <Layers className="w-4 h-4" /> },
+        ]).map(tTab => {
           const isActive = activeTab === tTab.key;
           return (
             <button
@@ -233,7 +236,7 @@ export function QrMe() {
 
 
       {/* ── Tab: App Settings ── */}
-      {activeTab === 'settings' && (
+      {activeTab === 'settings' && canViewAppSettings && (
         <AppSettingsManager
           appId="qr_me"
           appNameAr="تطبيق كيو آر مي QR Me"

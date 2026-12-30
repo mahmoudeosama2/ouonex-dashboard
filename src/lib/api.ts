@@ -396,6 +396,7 @@ export const api = {
     login: (email: string, password: string, two_factor_code?: string): Promise<Loose> =>
       request('POST', '/admin/auth/login', two_factor_code ? { email, password, two_factor_code } : { email, password }),
     /** SEC-12: revoke the current Sanctum token server-side. */
+    me: (): Promise<{ data?: { admin?: import('./types').AdminUser } }> => http('/admin/auth/me'),
     logout: (): Promise<unknown> => request('POST', '/admin/auth/logout'),
   },
 

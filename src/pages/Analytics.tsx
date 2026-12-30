@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/Layout';
 import { CardSkeleton } from '@/components/Skeleton';
 import { ErrorState } from '@/components/EmptyState';
 import { useLocale } from '@/context/LocaleContext';
+import { useRole } from '@/context/RoleContext';
 
 type Num = number | string | undefined;
 interface AnalyticsMetrics {
@@ -25,6 +26,8 @@ interface FunnelStep { stage: string; count: number; percentage?: Num; dropoff?:
 
 export function Analytics() {
   const { t } = useLocale();
+  const { isOwner, assignedApps } = useRole();
+  const canApp = (app: string) => isOwner || assignedApps.includes(app);
   const [product, setProduct] = useState<'all' | 'dawaty' | 'digital_menu' | 'cv_maker' | 'qr_me'>('all');
   const [period, setPeriod] = useState<'24h' | '7d' | '30d'>('7d');
   
@@ -179,6 +182,7 @@ export function Analytics() {
             <Heart className="w-3.5 h-3.5" />
             Dawaty
           </button>
+          {canApp('digital_menu') && (
           <button
             onClick={() => setProduct('digital_menu')}
             className={`flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 active:scale-95 ${
@@ -190,6 +194,8 @@ export function Analytics() {
             <UtensilsCrossed className="w-3.5 h-3.5" />
             Digital Menu
           </button>
+          )}
+          {canApp('cv_maker') && (
           <button
             onClick={() => setProduct('cv_maker')}
             className={`flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 active:scale-95 ${
@@ -201,6 +207,8 @@ export function Analytics() {
             <FileText className="w-3.5 h-3.5" />
             CV Maker
           </button>
+          )}
+          {canApp('qr_me') && (
           <button
             onClick={() => setProduct('qr_me')}
             className={`flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 active:scale-95 ${
@@ -212,6 +220,7 @@ export function Analytics() {
             <QrCode className="w-3.5 h-3.5" />
             QR Me
           </button>
+          )}
         </div>
 
         {/* Period & Refresh Controls */}

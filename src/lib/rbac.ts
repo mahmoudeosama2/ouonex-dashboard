@@ -27,8 +27,10 @@ export type PageKey =
   | 'partners'
   | 'partner_portal'
   | 'ai_usage'
+  | 'app_settings'
   | 'users'
   | 'support'
+  | 'routes_hub'
   | 'settings'
   | 'website';
 
@@ -44,10 +46,12 @@ export const ALL_PAGES: { key: PageKey; labelEn: string; labelAr: string; app?: 
   { key: 'offers', labelEn: 'Offers', labelAr: 'العروض' },
   { key: 'partners', labelEn: 'Partners & Affiliates', labelAr: 'الشركاء والعمولات' },
   { key: 'users', labelEn: 'Users & Clients', labelAr: 'إدارة العملاء والمستخدمين' },
-  { key: 'ai_usage', labelEn: 'AI Scans Usage', labelAr: 'استهلاك الذكاء الاصطناعي' },
+  { key: 'ai_usage', labelEn: 'AI Scans Usage', labelAr: 'استهلاك ومسح الذكاء الاصطناعي' },
+  { key: 'app_settings', labelEn: 'App Settings (Per-App)', labelAr: 'إعدادات التطبيقات (داخل كل تطبيق)' },
   { key: 'crashlytics', labelEn: 'Crashlytics & Errors', labelAr: 'مراقبة أخطاء التطبيقات' },
   { key: 'server_health', labelEn: 'Server Health', labelAr: 'حالة الخادم والموارد' },
   { key: 'support', labelEn: 'Support Tickets', labelAr: 'الدعم الفني والطلبات' },
+  { key: 'routes_hub', labelEn: 'Links & Routes Hub', labelAr: 'دليل الروابط والمسارات' },
   { key: 'website', labelEn: 'Website CMS', labelAr: 'محتوى الموقع التعريفي' },
   { key: 'settings', labelEn: 'Settings & Team', labelAr: 'الإعدادات وفريق العمل' },
 ];
@@ -61,11 +65,11 @@ export const ALL_APPS = [
 ];
 
 export const PAGE_ACCESS: Record<Role, PageKey[]> = {
-  owner: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'offers', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
-  super_admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'offers', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
-  admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'offers', 'partners', 'ai_usage', 'users', 'support', 'settings', 'website'],
-  employee: ['overview', 'digital_menu', 'users', 'support', 'server_health'],
-  sales: ['overview', 'digital_menu', 'users', 'support'],
+  owner: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'offers', 'partners', 'ai_usage', 'users', 'support', 'routes_hub', 'settings', 'website'],
+  super_admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'offers', 'partners', 'ai_usage', 'users', 'support', 'routes_hub', 'settings', 'website'],
+  admin: ['overview', 'analytics', 'server_health', 'crashlytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'finance', 'offers', 'partners', 'ai_usage', 'users', 'support', 'routes_hub', 'settings', 'website'],
+  employee: ['overview', 'digital_menu', 'users', 'support', 'routes_hub'],
+  sales: ['overview', 'digital_menu', 'users', 'support', 'routes_hub'],
   finance: ['overview', 'analytics', 'finance'],
   support: ['overview', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me', 'users', 'support', 'crashlytics'],
   viewer: ['overview', 'analytics', 'dawaty', 'local_store', 'digital_menu', 'cv_maker', 'qr_me'],
@@ -86,12 +90,10 @@ export function canAccess(
 
   if (role === 'owner' || (role as string) === 'super_admin') return true;
 
-  // 1. If explicit custom permissions are provided for this employee, evaluate them
-  if (customPermissions && Array.isArray(customPermissions) && customPermissions.length > 0) {
-    if (customPermissions.includes(page)) return true;
-  }
+  // 1. Overview & Links/Routes Hub are accessible for any authenticated dashboard staff member
+  if (page === 'overview' || page === 'routes_hub') return true;
 
-  // 2. If employee has access to this app, grant page access to the app
+  // 2. If employee has access to this app, grant page access to that app
   if (assignedApps && Array.isArray(assignedApps) && assignedApps.length > 0) {
     if (page === 'digital_menu' && assignedApps.includes('digital_menu')) return true;
     if (page === 'dawaty' && assignedApps.includes('dawaty')) return true;
@@ -100,10 +102,13 @@ export function canAccess(
     if (page === 'local_store' && assignedApps.includes('local_store')) return true;
   }
 
-  // 3. Overview is accessible if user has at least one permission
-  if (page === 'overview') return true;
+  // 3. If explicit custom permissions are provided for this employee, treat them as authoritative
+  //    (do NOT fall through to default PAGE_ACCESS[role] for pages not explicitly granted).
+  if (customPermissions && Array.isArray(customPermissions) && customPermissions.length > 0) {
+    return customPermissions.includes(page);
+  }
 
-  // 4. Default role fallback
+  // 4. Default role fallback (only when no custom permissions array is configured)
   return PAGE_ACCESS[role]?.includes(page) ?? false;
 }
 

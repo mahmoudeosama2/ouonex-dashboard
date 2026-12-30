@@ -19,6 +19,7 @@ import { PageHeader } from '@/components/Layout';
 import { useConfirm } from '@/components/ConfirmActionModal';
 import { num, date, relativeDays } from '@/lib/format';
 import { useLocale } from '@/context/LocaleContext';
+import { useRole } from '@/context/RoleContext';
 import { useToast } from '@/context/ToastContext';
 import { AppUsersManager } from '@/components/AppUsersManager';
 import { AppSettingsManager } from '@/components/AppSettingsManager';
@@ -65,6 +66,8 @@ function invTitle(inv: Invitation): string {
 
 export function Dawaty() {
   const { t } = useLocale();
+  const { can } = useRole();
+  const canViewAppSettings = can('app_settings') || can('settings');
   const toast = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const [invitations, setInvitations] = useState<Invitation[]>([]);
@@ -339,17 +342,19 @@ export function Dawaty() {
           <span>{t('daw.tab_templates')}</span>
         </button>
 
-        <button role="tab" aria-selected={activeTab === 'settings'} onClick={() => setActiveTab('settings')} className={tabClass(activeTab === 'settings')}>
-          <Settings className="w-4 h-4" />
-          <span>{t('daw.tab_settings')}</span>
-        </button>
+        {canViewAppSettings && (
+          <button role="tab" aria-selected={activeTab === 'settings'} onClick={() => setActiveTab('settings')} className={tabClass(activeTab === 'settings')}>
+            <Settings className="w-4 h-4" />
+            <span>{t('daw.tab_settings')}</span>
+          </button>
+        )}
       </div>
 
       {activeTab === 'users' ? (
         <AppUsersManager product="dawaty" productNameAr="دعوتي" productNameEn="Dawaty" icon={<Heart className="w-4 h-4 text-rose-400" />} />
       ) : activeTab === 'templates' ? (
         <DawatyTemplatesManager />
-      ) : activeTab === 'settings' ? (
+      ) : activeTab === 'settings' && canViewAppSettings ? (
         <AppSettingsManager
           appId="dawaty"
           appNameAr="منصة دعوتي الإلكترونية"

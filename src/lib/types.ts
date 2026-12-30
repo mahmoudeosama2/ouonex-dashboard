@@ -19,6 +19,7 @@ export interface AdminUser {
   assigned_apps: Product[];
   status: 'active' | 'inactive';
   phone?: string;
+  referral_code?: string | null;
 }
 
 export interface Paginated<T> {
@@ -262,6 +263,7 @@ export interface TeamMember {
   assigned_apps?: Product[];
   status?: 'active' | 'inactive';
   phone?: string;
+  referral_code?: string | null;
   assigned_restaurants_count?: number;
   assigned_users_count?: number;
   avatar_color: string;

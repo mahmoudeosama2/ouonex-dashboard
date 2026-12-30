@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/Layout';
 import { KPICard } from '@/components/KPICard';
 import { useToast } from '@/context/ToastContext';
 import { useLocale } from '@/context/LocaleContext';
+import { useRole } from '@/context/RoleContext';
 import { api, errorMessage } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import { AppUsersManager } from '@/components/AppUsersManager';
@@ -70,6 +71,8 @@ export function CvMaker() {
   const [debouncedResumeSearch, setDebouncedResumeSearch] = useState('');
 
   const [activeTab, setActiveTab] = useState<'analytics' | 'template_sales' | 'users' | 'gallery' | 'settings' | 'recent'>('template_sales');
+  const { can } = useRole();
+  const canViewAppSettings = can('app_settings') || can('settings');
 
   // Search and sort in template sales
   const [templateSearch, setTemplateSearch] = useState('');
@@ -218,7 +221,7 @@ export function CvMaker() {
           { key: 'analytics', label: t('cv.tab_analytics'), icon: <BarChart2 className="w-4 h-4" /> },
           { key: 'gallery', label: t('cv.tab_gallery'), icon: <Palette className="w-4 h-4" /> },
           { key: 'users', label: t('sys.cv.users_management'), icon: <Users className="w-4 h-4" /> },
-          { key: 'settings', label: t('sys.qr.app_settings'), icon: <Settings className="w-4 h-4" /> },
+          ...(canViewAppSettings ? [{ key: 'settings', label: t('sys.qr.app_settings'), icon: <Settings className="w-4 h-4" /> }] : []),
         ].map(tTab => {
           const isActive = activeTab === tTab.key;
           return (
@@ -581,7 +584,7 @@ export function CvMaker() {
       )}
 
       {/* ── Tab: App Settings ── */}
-      {activeTab === 'settings' && (
+      {activeTab === 'settings' && canViewAppSettings && (
         <AppSettingsManager
           appId="cv_maker"
           appNameAr="صانع السيرة الذاتية Studio"
