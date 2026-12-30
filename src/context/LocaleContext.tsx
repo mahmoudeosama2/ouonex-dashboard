@@ -20,6 +20,7 @@ const BASE_DICT: Record<string, { en: string; ar: string }> = {
   'nav.users': { en: 'Users Directory', ar: 'دليل المستخدمين' },
   'nav.support': { en: 'Support & Requests', ar: 'الدعم والطلبات' },
   'nav.website': { en: 'Website CMS', ar: 'إدارة الموقع' },
+  'nav.staff_billing': { en: 'Staff Pricing & Balances', ar: 'أسعاري والمستحقات' },
   'nav.routes_hub': { en: 'Links & Routes', ar: 'دليل الروابط والمسارات' },
   'nav.settings': { en: 'Settings', ar: 'الإعدادات' },
 

@@ -813,6 +813,44 @@ function RestaurantDetail({
 
   const [activatingSub, setActivatingSub] = useState(false);
   const [renewOpen, setRenewOpen] = useState(false);
+  const { isOwner } = useRole();
+  const [yearlyTier, setYearlyTier] = useState<'yearly_offer' | 'yearly_regular'>('yearly_offer');
+  const [staffBillingInfo, setStaffBillingInfo] = useState<{
+    pricing?: {
+      digital_menu?: {
+        monthly_customer_price: number;
+        monthly_company_share: number;
+        monthly_staff_profit: number;
+        yearly_offer_customer_price: number;
+        yearly_offer_company_share: number;
+        yearly_offer_staff_profit: number;
+        yearly_regular_customer_price: number;
+        yearly_regular_company_share: number;
+        yearly_regular_staff_profit: number;
+        offer_active: boolean;
+      };
+    };
+    summary?: {
+      owed_to_company: number;
+      credit_limit: number;
+      remaining_credit: number | null;
+      is_credit_blocked: boolean;
+    };
+  } | null>(null);
+
+  useEffect(() => {
+    if (renewOpen && !isOwner && !staffBillingInfo) {
+      api.staffBilling.me()
+        .then(res => {
+          const d = res?.data ?? null;
+          setStaffBillingInfo(d);
+          if (d?.pricing?.digital_menu && !d.pricing.digital_menu.offer_active) {
+            setYearlyTier('yearly_regular');
+          }
+        })
+        .catch(() => {});
+    }
+  }, [renewOpen, isOwner, staffBillingInfo]);
   const [renewPlan, setRenewPlan] = useState<'monthly' | 'yearly' | 'grace' | 'custom' | 'until_date'>('monthly');
   const [customDays, setCustomDays] = useState<number>(30);
   // DASH-05: local calendar date (toISOString() is UTC and can yield "yesterday" after midnight).
@@ -863,6 +901,9 @@ function RestaurantDetail({
               : Math.max(1, Number(customDays) || 30);
         resp = await api.digitalMenu.activateSubscription(r.id, {
           plan: isCustom ? 'custom' : renewPlan,
+          pricing_tier: !isOwner
+            ? (renewPlan === 'monthly' ? 'monthly' : renewPlan === 'yearly' ? yearlyTier : 'custom')
+            : undefined,
           duration_days: renewPlan === 'until_date' ? undefined : days,
           expires_at: renewPlan === 'until_date' ? untilDate : undefined,
           mode: renewMode,
@@ -1139,6 +1180,58 @@ function RestaurantDetail({
                 </button>
               ))}
             </div>
+
+            {!isOwner && renewPlan === 'yearly' && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setYearlyTier('yearly_offer')}
+                  className={`flex-1 px-3 py-2 rounded-xl text-2xs font-bold border transition-all cursor-pointer ${
+                    yearlyTier === 'yearly_offer'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : 'bg-ink-900/70 text-ink-400 border-ink-700'
+                  }`}
+                >
+                  {t('common.all') === 'الكل' ? 'سنوي — وضع العرض' : 'Yearly — Offer'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setYearlyTier('yearly_regular')}
+                  className={`flex-1 px-3 py-2 rounded-xl text-2xs font-bold border transition-all cursor-pointer ${
+                    yearlyTier === 'yearly_regular'
+                      ? 'bg-brand-500/20 text-brand-300 border-brand-500/40'
+                      : 'bg-ink-900/70 text-ink-400 border-ink-700'
+                  }`}
+                >
+                  {t('common.all') === 'الكل' ? 'سنوي — خارج العرض' : 'Yearly — Regular'}
+                </button>
+              </div>
+            )}
+
+            {!isOwner && renewPlan !== 'grace' && staffBillingInfo?.pricing?.digital_menu && (() => {
+              const dm = staffBillingInfo.pricing.digital_menu;
+              const sum = staffBillingInfo.summary;
+              const tier = renewPlan === 'monthly' ? 'monthly' : renewPlan === 'yearly' ? yearlyTier : 'custom';
+              const cust = tier === 'monthly' ? dm.monthly_customer_price : tier === 'yearly_offer' ? dm.yearly_offer_customer_price : tier === 'yearly_regular' ? dm.yearly_regular_customer_price : (Number(renewAmount) || 0);
+              const comp = tier === 'monthly' ? dm.monthly_company_share : tier === 'yearly_offer' ? dm.yearly_offer_company_share : tier === 'yearly_regular' ? dm.yearly_regular_company_share : Math.round(cust * 0.5);
+              const prof = Math.max(0, cust - comp);
+              const willExceed = !!sum && sum.credit_limit > 0 && (sum.owed_to_company + comp > sum.credit_limit);
+              return (
+                <div className={`p-3 rounded-xl border text-2xs space-y-1.5 ${willExceed ? 'bg-danger-500/10 border-danger-500/40 text-danger-200' : 'bg-ink-950/80 border-brand-500/30 text-ink-200'}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>سعر العميل: <strong className="font-mono">{money(cust, 'EGP')}</strong></span>
+                    <span className="text-amber-300">المستحق عليك للشركة: <strong className="font-mono">{money(comp, 'EGP')}</strong></span>
+                    <span className="text-emerald-400">ربحك: <strong className="font-mono">{money(prof, 'EGP')}</strong></span>
+                  </div>
+                  {sum && sum.credit_limit > 0 && (
+                    <p className="text-3xs text-ink-400">
+                      المتبقي من الحد الأقصى: <strong className="font-mono text-ink-200">{money(sum.remaining_credit ?? 0, 'EGP')}</strong> / {money(sum.credit_limit, 'EGP')}
+                      {willExceed && <span className="text-danger-300 font-bold ms-2"> — سيتجاوز الحد الأقصى!</span>}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {renewPlan === 'until_date' && (

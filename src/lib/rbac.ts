@@ -30,6 +30,7 @@ export type PageKey =
   | 'app_settings'
   | 'users'
   | 'support'
+  | 'staff_billing'
   | 'routes_hub'
   | 'settings'
   | 'website';
@@ -51,6 +52,7 @@ export const ALL_PAGES: { key: PageKey; labelEn: string; labelAr: string; app?: 
   { key: 'crashlytics', labelEn: 'Crashlytics & Errors', labelAr: 'مراقبة أخطاء التطبيقات' },
   { key: 'server_health', labelEn: 'Server Health', labelAr: 'حالة الخادم والموارد' },
   { key: 'support', labelEn: 'Support Tickets', labelAr: 'الدعم الفني والطلبات' },
+  { key: 'staff_billing', labelEn: 'Staff Pricing & Balances', labelAr: 'أسعار ومستحقات الموظفين' },
   { key: 'routes_hub', labelEn: 'Links & Routes Hub', labelAr: 'دليل الروابط والمسارات' },
   { key: 'website', labelEn: 'Website CMS', labelAr: 'محتوى الموقع التعريفي' },
   { key: 'settings', labelEn: 'Settings & Team', labelAr: 'الإعدادات وفريق العمل' },
@@ -90,8 +92,8 @@ export function canAccess(
 
   if (role === 'owner' || (role as string) === 'super_admin') return true;
 
-  // 1. Overview & Links/Routes Hub are accessible for any authenticated dashboard staff member
-  if (page === 'overview' || page === 'routes_hub') return true;
+  // 1. Overview, Staff Billing & Links/Routes Hub are accessible for any authenticated dashboard staff member
+  if (page === 'overview' || page === 'routes_hub' || page === 'staff_billing') return true;
 
   // 2. If employee has access to this app, grant page access to that app
   if (assignedApps && Array.isArray(assignedApps) && assignedApps.length > 0) {

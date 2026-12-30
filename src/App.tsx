@@ -28,6 +28,7 @@ const QrMe = lazy(() => import('@/pages/QrMe').then(m => ({ default: m.QrMe })))
 const AIUsage = lazy(() => import('@/pages/AIUsage').then(m => ({ default: m.AIUsage })));
 const UsersPage = lazy(() => import('@/pages/Users').then(m => ({ default: m.UsersPage })));
 const SupportPage = lazy(() => import('@/pages/Support').then(m => ({ default: m.SupportPage })));
+const StaffBilling = lazy(() => import('@/pages/StaffBilling').then(m => ({ default: m.StaffBilling })));
 const RoutesHub = lazy(() => import('@/pages/RoutesHub').then(m => ({ default: m.RoutesHub })));
 const Settings = lazy(() => import('@/pages/Settings').then(m => ({ default: m.Settings })));
 const WebsiteCMS = lazy(() => import('@/pages/WebsiteCMS').then(m => ({ default: m.WebsiteCMS })));
@@ -65,6 +66,7 @@ const MODULE_METADATA: Record<PageKey, { en: string; ar: string }> = {
   app_settings: { en: 'App Settings', ar: 'إعدادات التطبيقات' },
   users: { en: 'Users Management', ar: 'إدارة المستخدمين' },
   support: { en: 'Support & Tickets', ar: 'الدعم الفني والشكاوى' },
+  staff_billing: { en: 'Staff Pricing & Balances', ar: 'حسابات ومستحقات الموظفين' },
   routes_hub: { en: 'Links & Routes Hub', ar: 'دليل الروابط والمسارات' },
   settings: { en: 'System Settings', ar: 'إعدادات النظام والأسعار' },
   website: { en: 'Website CMS', ar: 'محتوى الموقع' },
@@ -88,6 +90,7 @@ function renderPageComponent(p: PageKey, onNavigate: (p: PageKey) => void) {
     case 'ai_usage': return <AIUsage />;
     case 'users': return <UsersPage />;
     case 'support': return <SupportPage />;
+    case 'staff_billing': return <StaffBilling />;
     case 'routes_hub': return <RoutesHub />;
     case 'settings': return <Settings onNavigate={onNavigate} />;
     case 'website': return <WebsiteCMS />;

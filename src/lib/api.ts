@@ -505,6 +505,7 @@ export const api = {
         | string
         | {
             plan?: string;
+            pricing_tier?: 'monthly' | 'yearly_offer' | 'yearly_regular' | 'custom';
             duration_days?: number;
             expires_at?: string;
             mode?: 'extend' | 'reset';
@@ -584,6 +585,26 @@ export const api = {
       MOCK ? mocked(m => m.healthIndicators) : http<Loose>('/admin/health', { skipCache: true }).then(r => (Array.isArray(r) ? r : Array.isArray(r?.data) ? r.data : [])),
     serverMetrics: (): Promise<ServerMetrics> =>
       MOCK ? mocked(m => m.mockServerMetrics) : http<Loose>('/admin/server/metrics', { skipCache: true }).then(r => (r && typeof r === 'object' && 'data' in r && r.data ? r.data : r)),
+  },
+
+  staffBilling: {
+    me: (): Promise<Loose> => http('/admin/staff-billing/me', { skipCache: true }),
+    overview: (): Promise<Loose> => http('/admin/staff-billing/overview', { skipCache: true }),
+    show: (id: string): Promise<Loose> => http(`/admin/staff-billing/${id}`, { skipCache: true }),
+    updatePricing: (id: string, data: {
+      credit_limit?: number | null;
+      digital_menu?: {
+        monthly_customer_price?: number;
+        monthly_company_share?: number;
+        yearly_offer_customer_price?: number;
+        yearly_offer_company_share?: number;
+        yearly_regular_customer_price?: number;
+        yearly_regular_company_share?: number;
+        offer_active?: boolean;
+      };
+    }): Promise<Loose> => httpPut(`/admin/staff-billing/${id}/pricing`, data),
+    settle: (id: string, data: { direction: 'settlement_to_company' | 'payout_to_staff'; amount: number; note?: string }): Promise<Loose> =>
+      httpPost(`/admin/staff-billing/${id}/settle`, data),
   },
 
   settings: {
